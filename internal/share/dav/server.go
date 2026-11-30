@@ -39,6 +39,7 @@ type Deps struct {
 	Cache        *cache.Service
 	Settings     *settings.Service
 	DataDir      string
+	StrmDir      string
 	TempRegistry *upload.TempRegistry
 }
 
@@ -51,6 +52,8 @@ type Server struct {
 	configs  domain.ConfigRepository
 	wc       *webdavCache
 	auth     *authCache
+	// localHandler 暴露本地 STRM 输出目录（只读），供爆米花等播放器直接读取 .strm 与海报。
+	localHandler http.Handler
 }
 
 type webDAVHandlerError struct {
@@ -90,6 +93,14 @@ func New(d Deps) *Server {
 			}
 		},
 	}
+	var localHandler http.Handler
+	if strmRoot := strings.TrimSpace(d.StrmDir); strmRoot != "" {
+		if st, statErr := os.Stat(strmRoot); statErr == nil && st.IsDir() {
+			localHandler = newLocalHandler(strmRoot)
+		} else {
+			log.Warn("WebDAV 本地 STRM 目录不可用，/davstrm 将不注册", "dir", strmRoot, "err", statErr)
+		}
+	}
 	return &Server{
 		log:      log,
 		resolver: resolver,
@@ -99,6 +110,7 @@ func New(d Deps) *Server {
 		configs:  d.Configs,
 		wc:       wc,
 		auth:     newAuthCache(),
+		localHandler: localHandler,
 	}
 }
 
@@ -112,6 +124,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authenticate(w, r) {
+		return
+	}
+	// 本地 STRM 目录单独走只读 WebDAV：返回 .strm 原文供播放器读取播放地址。
+	if s.localHandler != nil && isLocalMountPath(r.URL.Path) {
+		s.localHandler.ServeHTTP(w, r)
 		return
 	}
 	r = r.WithContext(withAccountListCache(r.Context()))

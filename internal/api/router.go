@@ -538,6 +538,7 @@ func NewRouter(d Deps) http.Handler {
 		Cache:        d.Cache,
 		Settings:     d.Settings,
 		DataDir:      d.DataDir,
+		StrmDir:      d.StrmDir,
 		TempRegistry: d.Uploads.TempRegistry(),
 	})
 
@@ -550,10 +551,11 @@ func NewRouter(d Deps) http.Handler {
 	return davBypass(davSrv, r)
 }
 
-// chi 不认 WebDAV 方法，/dav 须在外层旁路
+// chi 不认 WebDAV 方法，/dav 与 /davstrm 须在外层旁路
 func davBypass(dav http.Handler, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/dav" || strings.HasPrefix(r.URL.Path, "/dav/") {
+		if r.URL.Path == "/dav" || strings.HasPrefix(r.URL.Path, "/dav/") ||
+			r.URL.Path == "/davstrm" || strings.HasPrefix(r.URL.Path, "/davstrm/") {
 			dav.ServeHTTP(w, r)
 			return
 		}
