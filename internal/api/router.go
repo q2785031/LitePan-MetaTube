@@ -555,11 +555,29 @@ func NewRouter(d Deps) http.Handler {
 }
 
 // embyBypass 旁路 Emby 兼容接口（爆米花等客户端使用）。
+// 既接受 /emby/... 前缀，也接受客户端直接请求根路径下的 Emby 特征接口
+// （如 /System/Info/Public、/Users/AuthenticateByName），否则会落到前端 SPA
+// 返回 HTML，客户端判定为"非 Emby 服务 / 网络异常"。
 func embyBypass(emby http.Handler, next http.Handler) http.Handler {
+	// Emby 客户端探测/使用的顶层路径前缀（小写比较）
+	embyRoots := []string{
+		"system/", "users/", "items/", "videos/", "sessions/",
+		"artists/", "genres/", "studios/", "movies/", "persons/",
+		"search/", "playlists/", "mediafolders/",
+		"library/", "images/", "web/",
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/emby" || strings.HasPrefix(r.URL.Path, "/emby/") {
+		p := r.URL.Path
+		if p == "/emby" || strings.HasPrefix(p, "/emby/") {
 			emby.ServeHTTP(w, r)
 			return
+		}
+		lower := strings.ToLower(strings.TrimPrefix(p, "/"))
+		for _, root := range embyRoots {
+			if strings.HasPrefix(lower, root) {
+				emby.ServeHTTP(w, r)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
