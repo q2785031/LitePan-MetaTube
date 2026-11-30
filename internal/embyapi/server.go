@@ -182,15 +182,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicInfo() map[string]any {
 	return map[string]any{
-		"ServerName":         serverName,
-		"Version":            "1.0.0.0",
-		"Id":                 serverID,
-		"ServerId":           serverID,
-		"OperatingSystem":    "Linux",
+		"ServerName":             serverName,
+		"Version":                "4.8.0.80",
+		"ProductName":            "Emby Server",
+		"Id":                     serverID,
+		"ServerId":               serverID,
+		"OperatingSystem":        "Linux",
 		"StartupWizardCompleted": true,
-		"HasUpdateAvailable": false,
-		"LocalAddress":       "",
-		"RemoteAddress":      "",
+		"HasUpdateAvailable":     false,
+		"LocalAddress":           "",
+		"RemoteAddress":          "",
+		"ApiExtensions":          []string{},
+		"MacAddress":             "",
+		"ProgramDataPath":        "/data",
+		"ItemsByNamePath":        "/data",
+		"TranscodeTempPath":      "/tmp",
+		"CachePath":              "/tmp",
+		"LogPath":                "/tmp",
+		"HttpServerPort":         443,
+		"HttpsServerPort":        443,
+		"SupportsHttps":          true,
+		"IsStartupWizardComplete": true,
 	}
 }
 
