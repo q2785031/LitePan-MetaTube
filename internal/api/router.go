@@ -552,13 +552,13 @@ func NewRouter(d Deps) http.Handler {
 	r.Handle("/*", spaHandler(sub))
 
 	// 全局访问日志：记录 Filmly 等客户端所有请求（含落到前端兜底的请求），便于排查连接问题。
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ua := r.UserAgent()
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ua := req.UserAgent()
 		if strings.Contains(ua, "Filmly") {
-			apiLog.Info("filmly access", "method", r.Method, "path", r.URL.Path,
-				"query", r.URL.RawQuery)
+			apiLog.Info("filmly access", "method", req.Method, "path", req.URL.Path,
+				"query", req.URL.RawQuery)
 		}
-		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(w, r)
+		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(w, req)
 	})
 }
 
