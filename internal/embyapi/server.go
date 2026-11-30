@@ -147,8 +147,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "Users/") && strings.Contains(path, "/Items/"):
 		// /Users/{id}/Items/{itemid} 形式，回退到 item 详情
 		s.handleItem(w, "Items/"+path[strings.LastIndex(path, "/")+1:])
-	case strings.EqualFold(path, "Items"):
+	case strings.EqualFold(path, "Items"), strings.EqualFold(path, "Items/Query"),
+		strings.EqualFold(path, "Users/Query/Items"):
 		s.handleItems(w, r)
+	case strings.HasSuffix(path, "/Items/Query"):
+		// POST /Users/{id}/Items/Query —— 部分客户端用它拉取影片列表
+		s.handleItems(w, r)
+	case strings.EqualFold(path, "Library/MediaFolders"), strings.EqualFold(path, "Library/SelectableMediaFolders"):
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"Items":            []any{map[string]any{"Id": moviesID, "Name": "电影", "CollectionType": "movies"}},
+			"TotalRecordCount": 1,
+		})
 	case strings.HasPrefix(path, "Artists"), strings.HasPrefix(path, "Genres"),
 		strings.HasPrefix(path, "Studios"), strings.HasPrefix(path, "Movies"),
 		strings.HasPrefix(path, "Shows"), strings.HasPrefix(path, "Search"),
