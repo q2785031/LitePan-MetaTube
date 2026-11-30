@@ -80,12 +80,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case strings.HasPrefix(path, "Users/") && strings.HasSuffix(path, "/Items"):
-		s.handleItems(w, r)
-	case strings.HasPrefix(path, "Users/") && strings.HasSuffix(path, "/Views"):
-		s.handleViews(w, r)
-	case strings.HasPrefix(path, "Users/") && !strings.Contains(path, "/"):
-		s.writeJSON(w, http.StatusOK, s.user())
+	case strings.HasPrefix(path, "Users/"):
+		userRest := strings.TrimPrefix(path, "Users/")
+		switch {
+		case strings.HasSuffix(userRest, "/Views"):
+			s.handleViews(w, r)
+		case strings.HasSuffix(userRest, "/Items/Resume"),
+			strings.HasSuffix(userRest, "/Items/Latest"):
+			// Resume/Latest 等返回空列表，不能回退到 item 详情（会 404）
+			s.writeJSON(w, http.StatusOK, map[string]any{"Items": []any{}, "TotalRecordCount": 0})
+		case strings.HasSuffix(userRest, "/Items"):
+			// /Users/{id}/Items —— 影片列表
+			s.handleItems(w, r)
+		case !strings.Contains(userRest, "/"):
+			// /Users/{id} —— 用户详情，爆米花据此判断服务有效
+			s.writeJSON(w, http.StatusOK, s.user())
+		default:
+			s.writeJSON(w, http.StatusOK, map[string]any{"Items": []any{}, "TotalRecordCount": 0})
+		}
 	case strings.HasPrefix(path, "Items/") && strings.Contains(path, "/Images/"):
 		s.handleImage(w, r, path)
 	case strings.HasPrefix(path, "Items/") && strings.HasSuffix(path, "/PlaybackInfo"):

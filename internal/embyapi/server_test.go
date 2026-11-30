@@ -78,6 +78,35 @@ func TestEmbyPublicInfoAndAuth(t *testing.T) {
 	}
 }
 
+func TestEmbyUserDetailAndResume(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	// /Users/{id} 必须返回用户对象（含 Id/Name），否则爆米花判定服务断开
+	rec := request(s, http.MethodGet, "/emby/Users/"+userID, s.token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("user detail code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var u struct {
+		Id   string
+		Name string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.Id != userID || u.Name == "" {
+		t.Fatalf("user detail missing Id/Name: %s", rec.Body.String())
+	}
+	// /Users/{id}/Items/Resume 应返回空列表而非 404
+	rec = request(s, http.MethodGet, "/emby/Users/"+userID+"/Items/Resume", s.token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resume code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// /Users/{id}/Items 仍须返回影片列表
+	rec = request(s, http.MethodGet, "/emby/Users/"+userID+"/Items", s.token)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "测试影片") {
+		t.Fatalf("items code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestEmbyItemsAndImages(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	rec := request(s, http.MethodGet, "/emby/Users/u/Items", s.token)
