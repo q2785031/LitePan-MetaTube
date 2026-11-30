@@ -2,21 +2,6 @@
 
 ARG DEBIAN_IMAGE=debian:bookworm-slim
 
-FROM node:22-bookworm-slim AS web
-
-WORKDIR /src/web
-
-COPY web/package.json web/package-lock.json ./
-RUN npm config set registry https://registry.npmmirror.com \
-    && npm ci
-
-COPY web/ ./
-# rtf.js 上游包的接口导出缺 type 修饰符：Vite 构建插件会在加载时补齐，
-# 但 vue-tsc 不走该插件，CI 里 pristine node_modules 会因类型检查失败。
-# 部署构建只跑 vite build，类型检查留给本地开发环境。
-RUN npm run build
-
-
 FROM golang:1.26.6-bookworm AS build
 
 WORKDIR /src
@@ -30,8 +15,9 @@ ARG BUILD_TAGS=fuse
 COPY go.mod go.sum ./
 RUN go mod download
 
+# 前端构建产物已提交到 internal/api/web，与 Windows exe 使用同一份资源；
+# 部署阶段不再跑 npm，避免 rtf.js / Vite / Node 版本等构建期问题。
 COPY . .
-COPY --from=web /src/internal/api/web /src/internal/api/web
 
 RUN go build -tags "${BUILD_TAGS}" -trimpath -ldflags="-s -w" -o /out/litepan ./cmd/litepan
 

@@ -6,10 +6,9 @@ mounts
 *.db-wal
 *.db-shm
 
-# 本地构建产物；前端内嵌资源由 Docker web 阶段重新生成
+# 本地构建产物；前端内嵌资源 internal/api/web 已提交，需要进入镜像
 litepan
 dist
-internal/api/web
 *.tar
 *.tar.gz
 
