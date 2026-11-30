@@ -559,12 +559,12 @@ func NewRouter(d Deps) http.Handler {
 // （如 /System/Info/Public、/Users/AuthenticateByName），否则会落到前端 SPA
 // 返回 HTML，客户端判定为"非 Emby 服务 / 网络异常"。
 func embyBypass(emby http.Handler, next http.Handler) http.Handler {
-	// Emby 客户端探测/使用的顶层路径前缀（小写比较）
-	embyRoots := []string{
-		"system/", "users/", "items/", "videos/", "sessions/",
-		"artists/", "genres/", "studios/", "movies/", "persons/",
-		"search/", "playlists/", "mediafolders/",
-		"library/", "images/", "web/",
+	// Emby 客户端探测/使用的顶层路径（小写精确匹配第一段，兼容有无尾斜杠）
+	embyRoots := map[string]bool{
+		"system": true, "users": true, "items": true, "videos": true,
+		"sessions": true, "artists": true, "genres": true, "studios": true,
+		"movies": true, "persons": true, "search": true, "playlists": true,
+		"mediafolders": true, "library": true, "images": true, "web": true,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -572,12 +572,14 @@ func embyBypass(emby http.Handler, next http.Handler) http.Handler {
 			emby.ServeHTTP(w, r)
 			return
 		}
-		lower := strings.ToLower(strings.TrimPrefix(p, "/"))
-		for _, root := range embyRoots {
-			if strings.HasPrefix(lower, root) {
-				emby.ServeHTTP(w, r)
-				return
-			}
+		trimmed := strings.TrimPrefix(p, "/")
+		first := trimmed
+		if i := strings.Index(trimmed, "/"); i >= 0 {
+			first = trimmed[:i]
+		}
+		if embyRoots[strings.ToLower(first)] {
+			emby.ServeHTTP(w, r)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
