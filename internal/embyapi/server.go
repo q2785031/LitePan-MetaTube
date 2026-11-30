@@ -278,6 +278,7 @@ func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"Items":            items,
 		"TotalRecordCount": len(items),
+		"StartIndex":       0,
 	})
 }
 
@@ -288,7 +289,7 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	}
 	people := make([]any, 0, len(m.Actors))
 	for _, a := range m.Actors {
-		people = append(people, map[string]any{"Name": a, "Type": "Actor"})
+		people = append(people, map[string]any{"Name": a, "Type": "Actor", "Role": ""})
 	}
 	imageTags := map[string]string{}
 	if m.PosterPath != "" {
@@ -297,22 +298,46 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	if m.BackdropPath != "" {
 		imageTags["Backdrop"] = stableID(m.ID + "backdrop")
 	}
+	genres := m.Genres
+	if genres == nil {
+		genres = []string{}
+	}
+	// Emby 客户端（含爆米花）依赖 MediaSources 判断影片是否可播放；
+	// 没有它时列表虽返回但无法进入播放，表现为"获取不到影片资源"。
+	mediaSource := map[string]any{
+		"Id":                  m.ID,
+		"Name":                "Default",
+		"Path":                m.PlayURL,
+		"Protocol":            "Http",
+		"Type":                "Default",
+		"Container":           "mp4",
+		"IsRemote":            true,
+		"SupportsDirectPlay":  true,
+		"SupportsDirectStream": true,
+		"SupportsTranscoding": false,
+		"Size":                0,
+	}
 	return map[string]any{
-		"Id":               m.ID,
-		"Name":             m.Title,
-		"Type":             "Movie",
-		"MediaType":        "Video",
-		"ProductionYear":   year,
-		"Overview":         m.Plot,
-		"CommunityRating":  m.Rating,
-		"Path":             m.FilePath,
-		"Container":        "strm",
-		"IsFolder":         false,
-		"ImageTags":        imageTags,
-		"BackdropImageTags": []string{stableID(m.ID + "backdrop")},
-		"People":           people,
-		"Genres":           m.Genres,
-		"DateCreated":      m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"Id":                 m.ID,
+		"Name":               m.Title,
+		"Type":               "Movie",
+		"MediaType":          "Video",
+		"ProductionYear":     year,
+		"Overview":           m.Plot,
+		"CommunityRating":    m.Rating,
+		"Path":               m.PlayURL,
+		"Container":          "mp4",
+		"IsFolder":           false,
+		"ImageTags":          imageTags,
+		"BackdropImageTags":  []string{stableID(m.ID + "backdrop")},
+		"People":             people,
+		"Genres":             genres,
+		"DateCreated":        m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"MediaSources":       []any{mediaSource},
+		"MediaSourceCount":   1,
+		"EnableMediaSourceDisplay": true,
+		"CanDownload":        true,
+		"SupportsMediaSource": true,
 		"UserData": map[string]any{
 			"Played":        false,
 			"PlaybackTicks": 0,
