@@ -324,10 +324,26 @@ func FixGuessitAbsoluteEpisodeSplit(name string, parsed map[string]any) map[stri
 	return out
 }
 
+// parseJavCode 从番号式文件名/目录名中提取完整番号作为标题。
+// 返回 (番号, true) 表示这是番号样式，调用方应跳过 guessit 的剧集拆分。
+func parseJavCode(name string) (string, bool) {
+	m := javCodeRe.FindStringSubmatch(strings.TrimSpace(name))
+	if len(m) < 2 {
+		return "", false
+	}
+	code := strings.TrimSpace(m[1])
+	// 规整前缀与数字之间的空白：ABP - 159 → ABP-159
+	code = javCodeSepRe.ReplaceAllString(code, "-")
+	return code, true
+}
+
 func ParseFilenameStrict(name string) ParsedMedia {
 	sanitized := StripKnownIDTags(name)
 	sanitized = StripReleaseSitePrefix(sanitized)
 	sanitized = StripChineseBracketTags(sanitized)
+	if code, ok := parseJavCode(sanitized); ok {
+		return ParsedMedia{Title: code, Type: "movie"}
+	}
 	if stem, _ := splitStemExt(sanitized); yearOnlyTitleRe.MatchString(stem) {
 		return enrichParsedMediaTags(name, ParsedMedia{Title: strings.TrimSpace(stem), Type: "movie"})
 	}
@@ -394,6 +410,10 @@ func ParseDirName(name string) ParsedMedia {
 	raw = strings.TrimSpace(StripKnownIDTags(raw))
 	raw = StripReleaseSitePrefix(raw)
 	raw = StripChineseBracketTags(raw)
+
+	if code, ok := parseJavCode(raw); ok {
+		return ParsedMedia{Title: code, Type: "movie"}
+	}
 
 	cleanResult := func(out ParsedMedia) ParsedMedia {
 		if out.Title != "" {

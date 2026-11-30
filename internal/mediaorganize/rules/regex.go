@@ -43,7 +43,15 @@ var (
 	sceneMovieReleaseRe = regexp.MustCompile(`(?i)(?:\.(?:19|20)\d{2}\.(?:2160|1080|720|480)p|(?:2160|1080|720|480)p[\s._\-]*(?:WEB[- ]?DL|BluRay|REMUX|HDTV|WEBRip)|WEB[- ]?DL[\s._\-]*H\.?26[45]|(?:H\.?265|HEVC|x265)[\s._\-]*(?:HDR|HQ|DTS)|60fps|DTS\d|高码)`)
 	seInNameRe          = regexp.MustCompile(`(?i)[\s._\-\[]S\d{1,2}E\d{1,4}(?:$|[^0-9A-Za-z])`)
 
-	absLeadingEpRe  = regexp.MustCompile(`^(\d{3,4})(?:[.\s_\-]|$)`)
+	absLeadingEpRe = regexp.MustCompile(`^(\d{3,4})(?:[.\s_\-]|$)`)
+
+	// javCodeRe 识别番号式文件名/目录名（ABP-159、PPPE-062、cawb-789、STSK-123 等）。
+	// guessit 会把 "ABP-159" 拆成 title=ABP + episode=159，导致标题只剩字母前缀；
+	// 番号应整体作为标题，不能按"剧集+集号"解析。
+	// 后继字符需包含连字符 '-'：番号常带 "-restored" / "-1080p" / "-uncensored" 等后缀，
+	// 若不允许 '-'，PPPE-062-restored 会匹配失败并回落到 guessit 被拆成 PPPE + 集号。
+	javCodeRe       = regexp.MustCompile(`(?i)^\s*([a-z]{2,8}\s*[-_]\s*\d{2,5}(?:[a-z])?)(?:$|[\s._\-+\[\]（(【])`)
+	javCodeSepRe    = regexp.MustCompile(`\s*[-_]\s*`)
 	tmdbTagPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\[tmdbid[=\-](\d+)\]`),
 		regexp.MustCompile(`(?i)\[tmdb[=\-](\d+)\]`),

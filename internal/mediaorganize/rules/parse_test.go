@@ -50,6 +50,34 @@ func TestParseDirAndFileNames(t *testing.T) {
 			useFile:   true,
 			wantTitle: "",
 		},
+		{
+			name:      "jav code dir must not be split into title+episode",
+			input:     "ABP-159",
+			wantTitle: "ABP-159",
+		},
+		{
+			name:      "jav code file with quality tag",
+			input:     "PPPE-062 [1080p].mkv",
+			useFile:   true,
+			wantTitle: "PPPE-062",
+		},
+		{
+			name:      "jav code lowercase with spaces",
+			input:     "cawb - 789.strm",
+			useFile:   true,
+			wantTitle: "cawb-789",
+		},
+		{
+			name:      "jav code with hyphen suffix must not be split",
+			input:     "PPPE-062-restored-wm.strm",
+			useFile:   true,
+			wantTitle: "PPPE-062",
+		},
+		{
+			name:      "jav code dir with hyphen suffix",
+			input:     "PPPE-062-uncensored",
+			wantTitle: "PPPE-062",
+		},
 	}
 
 	for _, tt := range tests {
