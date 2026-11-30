@@ -2,14 +2,15 @@
 
 ARG DEBIAN_IMAGE=debian:bookworm-slim
 
-FROM golang:1.26.6-bookworm AS build
+FROM golang:1.26-bookworm AS build
 
 WORKDIR /src
 
-# 与 go.mod 的 go 1.26.4 对齐；local 禁止再去拉 toolchain，避免 proxy.golang.org 中断
+# fly 构建机在海外，使用官方 proxy.golang.org；goproxy.cn 在海外经常超时。
+# 镜像 tags 用主版本 1.26，避免精确补丁标签不存在导致 pull 失败。
 ENV GOTOOLCHAIN=local \
     CGO_ENABLED=0 \
-    GOPROXY=https://goproxy.cn,direct
+    GOPROXY=https://proxy.golang.org,direct
 ARG BUILD_TAGS=fuse
 
 COPY go.mod go.sum ./
