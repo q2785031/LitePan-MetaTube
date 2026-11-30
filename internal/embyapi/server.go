@@ -44,10 +44,38 @@ func New(configs domain.ConfigRepository, strmDir string, log *slog.Logger) *Ser
 	}
 }
 
+// statusRecorder 记录响应状态码，便于排查客户端连接问题。
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Write(b []byte) (int, error) {
+	if sr.status == 0 {
+		sr.status = http.StatusOK
+	}
+	return sr.ResponseWriter.Write(b)
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rec := &statusRecorder{ResponseWriter: w}
+	defer func() {
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		s.log.Info("emby request", "method", r.Method, "path", r.URL.Path,
+			"query", r.URL.RawQuery, "status", status,
+			"ua", r.UserAgent(),
+			"hasToken", r.Header.Get("X-Emby-Token") != "" || r.Header.Get("X-Emby-Authorization") != "" || r.Header.Get("Authorization") != "" || r.URL.Query().Get("api_key") != "")
+	}()
+	w = rec
 	s.lib.refresh(false)
-	s.log.Info("emby request", "method", r.Method, "path", r.URL.Path,
-		"hasToken", r.Header.Get("X-Emby-Token") != "" || r.Header.Get("X-Emby-Authorization") != "" || r.Header.Get("Authorization") != "")
 	path := strings.TrimPrefix(r.URL.Path, "/emby")
 	// 兼容部分客户端拼接出 /emby/emby/... 的情况
 	for strings.HasPrefix(path, "/emby") {
@@ -186,6 +214,12 @@ func (s *Server) username(ctx context.Context) string {
 func (s *Server) authorized(r *http.Request) bool {
 	tok := r.Header.Get("X-Emby-Token")
 	if tok == "" {
+		tok = r.URL.Query().Get("api_key")
+	}
+	if tok == "" {
+		tok = r.URL.Query().Get("ApiKey")
+	}
+	if tok == "" {
 		auth := r.Header.Get("X-Emby-Authorization")
 		if auth == "" {
 			auth = r.Header.Get("Authorization")
@@ -214,14 +248,19 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Username string `json:"Username"`
 		Pw       string `json:"Pw"`
+		Password string `json:"Password"`
 	}
 	// 兼容 form 编码（部分客户端用 form 而非 JSON）
 	if !strings.Contains(string(body), "{") {
 		vals, _ := url.ParseQuery(string(body))
 		payload.Username = vals.Get("Username")
 		payload.Pw = vals.Get("Pw")
+		payload.Password = vals.Get("Password")
 	} else {
 		_ = json.Unmarshal(body, &payload)
+	}
+	if payload.Pw == "" {
+		payload.Pw = payload.Password
 	}
 	ctx := r.Context()
 	expectedUser := s.username(ctx)
