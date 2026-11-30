@@ -33,6 +33,7 @@ import (
 	"litepan/internal/coverextract"
 	"litepan/internal/crosstransfer"
 	"litepan/internal/domain"
+	"litepan/internal/embyapi"
 	"litepan/internal/embyproxy"
 	"litepan/internal/favorites"
 	"litepan/internal/file"
@@ -529,6 +530,8 @@ func NewRouter(d Deps) http.Handler {
 	if d.Logs != nil {
 		davLog = d.Logs.For(logx.ModuleWebDAV)
 	}
+	embySrv := embyapi.New(d.Configs, d.StrmDir, apiLog)
+
 	davSrv := dav.New(dav.Deps{
 		Logs:         davLog,
 		Files:        d.Files,
@@ -548,7 +551,18 @@ func NewRouter(d Deps) http.Handler {
 	}
 	r.Handle("/*", spaHandler(sub))
 
-	return davBypass(davSrv, r)
+	return embyBypass(embySrv, davBypass(davSrv, r))
+}
+
+// embyBypass 旁路 Emby 兼容接口（爆米花等客户端使用）。
+func embyBypass(emby http.Handler, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/emby" || strings.HasPrefix(r.URL.Path, "/emby/") {
+			emby.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // chi 不认 WebDAV 方法，/dav 与 /davstrm 须在外层旁路

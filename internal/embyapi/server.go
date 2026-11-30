@@ -1,0 +1,398 @@
+package embyapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"litepan/internal/domain"
+	"litepan/pkg/security"
+)
+
+const (
+	configAdminUsername = "admin_username"
+	configAdminPassword = "admin_password"
+	defaultAdminUser    = "admin"
+)
+
+// Server 是一个精简的 Emby 兼容 HTTP 服务，供爆米花等客户端读取 STRM 海报墙。
+type Server struct {
+	log     *slog.Logger
+	configs domain.ConfigRepository
+	lib     *library
+	token   string
+}
+
+func New(configs domain.ConfigRepository, strmDir string, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Server{
+		log:     log,
+		configs: configs,
+		lib:     newLibrary(strmDir),
+		token:   stableID("litepan-emby-access-token"),
+	}
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.lib.refresh(false)
+	path := strings.TrimPrefix(r.URL.Path, "/emby")
+	// 兼容部分客户端拼接出 /emby/emby/... 的情况
+	for strings.HasPrefix(path, "/emby") {
+		path = strings.TrimPrefix(path, "/emby")
+	}
+	path = strings.TrimPrefix(path, "/")
+
+	// 无需认证的探测接口
+	if strings.EqualFold(path, "System/Info/Public") || strings.EqualFold(path, "System/Info") {
+		s.writeJSON(w, http.StatusOK, s.publicInfo())
+		return
+	}
+	if strings.EqualFold(path, "Users/AuthenticateByName") && r.Method == http.MethodPost {
+		s.authenticate(w, r)
+		return
+	}
+	if strings.EqualFold(path, "web/index.html") || path == "" {
+		s.writeJSON(w, http.StatusOK, s.publicInfo())
+		return
+	}
+
+	// 其余接口需要 token
+	if !s.authorized(r) {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Unauthorized"})
+		return
+	}
+
+	switch {
+	case strings.HasPrefix(path, "Users/") && strings.HasSuffix(path, "/Items"):
+		s.handleItems(w, r)
+	case strings.HasPrefix(path, "Users/") && strings.HasSuffix(path, "/Views"):
+		s.handleViews(w, r)
+	case strings.HasPrefix(path, "Users/") && !strings.Contains(path, "/"):
+		s.writeJSON(w, http.StatusOK, s.user())
+	case strings.HasPrefix(path, "Items/") && strings.Contains(path, "/Images/"):
+		s.handleImage(w, r, path)
+	case strings.HasPrefix(path, "Items/") && strings.HasSuffix(path, "/PlaybackInfo"):
+		s.handlePlaybackInfo(w, r, path)
+	case strings.HasPrefix(path, "Items/") && !strings.Contains(strings.TrimPrefix(path, "Items/"), "/"):
+		s.handleItem(w, path)
+	case strings.HasPrefix(path, "Videos/") && (strings.Contains(path, "/stream") || strings.Contains(path, "/original")):
+		s.handleStream(w, r, path)
+	case strings.EqualFold(path, "Sessions/Playing/Progress"), strings.EqualFold(path, "Sessions/Playing/Stopped"):
+		w.WriteHeader(http.StatusNoContent)
+	case strings.EqualFold(path, "System/Info"):
+		s.writeJSON(w, http.StatusOK, s.publicInfo())
+	default:
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Not Found"})
+	}
+}
+
+func (s *Server) publicInfo() map[string]any {
+	return map[string]any{
+		"ServerName":         serverName,
+		"Version":            "1.0.0.0",
+		"Id":                 serverID,
+		"ServerId":           serverID,
+		"OperatingSystem":    "Linux",
+		"StartupWizardCompleted": true,
+		"HasUpdateAvailable": false,
+		"LocalAddress":       "",
+		"RemoteAddress":      "",
+	}
+}
+
+func (s *Server) user() map[string]any {
+	return map[string]any{
+		"Id":              userID,
+		"Name":            s.username(context.Background()),
+		"ServerId":        serverID,
+		"HasPassword":     true,
+		"HasConfiguredPassword": true,
+		"EnableAutoLogin": false,
+		"Policy": map[string]any{
+			"IsAdministrator": true,
+			"EnableMediaPlayback": true,
+			"EnableAllFolders": true,
+		},
+		"Configuration": map[string]any{},
+	}
+}
+
+func (s *Server) username(ctx context.Context) string {
+	if s.configs != nil {
+		if v, ok, err := s.configs.Get(ctx, configAdminUsername); err == nil && ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return defaultAdminUser
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	tok := r.Header.Get("X-Emby-Token")
+	if tok == "" {
+		auth := r.Header.Get("X-Emby-Authorization")
+		if auth == "" {
+			auth = r.Header.Get("Authorization")
+		}
+		if i := strings.Index(auth, "Token=\""); i >= 0 {
+			rest := auth[i+7:]
+			if j := strings.Index(rest, "\""); j >= 0 {
+				tok = rest[:j]
+			}
+		}
+	}
+	return tok != "" && tok == s.token
+}
+
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var payload struct {
+		Username string `json:"Username"`
+		Pw       string `json:"Pw"`
+	}
+	// 兼容 form 编码（部分客户端用 form 而非 JSON）
+	if !strings.Contains(string(body), "{") {
+		vals, _ := url.ParseQuery(string(body))
+		payload.Username = vals.Get("Username")
+		payload.Pw = vals.Get("Pw")
+	} else {
+		_ = json.Unmarshal(body, &payload)
+	}
+	ctx := r.Context()
+	expectedUser := s.username(ctx)
+	if payload.Username != expectedUser || !s.checkPassword(ctx, payload.Pw) {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Invalid username or password"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"User":        s.user(),
+		"SessionInfo": map[string]any{"Id": s.token, "UserId": userID, "Client": "LitePan"},
+		"AccessToken": s.token,
+		"ServerId":    serverID,
+	})
+}
+
+func (s *Server) checkPassword(ctx context.Context, password string) bool {
+	if s.configs == nil {
+		return false
+	}
+	v, ok, err := s.configs.Get(ctx, configAdminPassword)
+	if err != nil || !ok {
+		return false
+	}
+	stored := strings.TrimSpace(v)
+	if strings.HasPrefix(stored, "pbkdf2:") || strings.HasPrefix(stored, "scrypt:") {
+		return security.CheckPasswordHash(stored, password)
+	}
+	return false
+}
+
+func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
+	view := map[string]any{
+		"Id":            moviesID,
+		"Name":          "电影",
+		"CollectionType": "movies",
+		"ItemType":      "CollectionFolder",
+		"IsFolder":      true,
+		"ChildCount":    len(s.lib.movies),
+		"ImageTags":     map[string]string{"Primary": stableID("movies-view")},
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"Items":           []any{view},
+		"TotalRecordCount": 1,
+	})
+}
+
+func (s *Server) handleItems(w http.ResponseWriter, r *http.Request) {
+	s.lib.mu.RLock()
+	defer s.lib.mu.RUnlock()
+	items := make([]any, 0, len(s.lib.movies))
+	for _, m := range s.lib.movies {
+		items = append(items, s.itemDTO(m))
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"Items":            items,
+		"TotalRecordCount": len(items),
+	})
+}
+
+func (s *Server) itemDTO(m movie) map[string]any {
+	year := 0
+	if n, err := strconv.Atoi(m.Year); err == nil {
+		year = n
+	}
+	people := make([]any, 0, len(m.Actors))
+	for _, a := range m.Actors {
+		people = append(people, map[string]any{"Name": a, "Type": "Actor"})
+	}
+	imageTags := map[string]string{}
+	if m.PosterPath != "" {
+		imageTags["Primary"] = stableID(m.ID + "primary")
+	}
+	if m.BackdropPath != "" {
+		imageTags["Backdrop"] = stableID(m.ID + "backdrop")
+	}
+	return map[string]any{
+		"Id":               m.ID,
+		"Name":             m.Title,
+		"Type":             "Movie",
+		"MediaType":        "Video",
+		"ProductionYear":   year,
+		"Overview":         m.Plot,
+		"CommunityRating":  m.Rating,
+		"Path":             m.FilePath,
+		"Container":        "strm",
+		"IsFolder":         false,
+		"ImageTags":        imageTags,
+		"BackdropImageTags": []string{stableID(m.ID + "backdrop")},
+		"People":           people,
+		"Genres":           m.Genres,
+		"DateCreated":      m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"UserData": map[string]any{
+			"Played":        false,
+			"PlaybackTicks": 0,
+		},
+	}
+}
+
+func (s *Server) handleItem(w http.ResponseWriter, path string) {
+	id := strings.TrimPrefix(path, "Items/")
+	if id == moviesID || id == rootViewID {
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"Id":            id,
+			"Name":          "电影",
+			"CollectionType": "movies",
+			"ItemType":      "CollectionFolder",
+			"IsFolder":      true,
+			"ChildCount":    len(s.lib.movies),
+		})
+		return
+	}
+	s.lib.mu.RLock()
+	defer s.lib.mu.RUnlock()
+	idx, ok := s.lib.byID[id]
+	if !ok || idx >= len(s.lib.movies) {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Item not found"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, s.itemDTO(s.lib.movies[idx]))
+}
+
+func (s *Server) handleImage(w http.ResponseWriter, r *http.Request, path string) {
+	parts := strings.Split(path, "/")
+	if len(parts) < 4 {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Not Found"})
+		return
+	}
+	id := parts[1]
+	kind := strings.ToLower(parts[3]) // primary / backdrop
+	s.lib.mu.RLock()
+	idx, ok := s.lib.byID[id]
+	var m movie
+	if ok && idx < len(s.lib.movies) {
+		m = s.lib.movies[idx]
+	}
+	s.lib.mu.RUnlock()
+	if !ok {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Item not found"})
+		return
+	}
+	p := m.PosterPath
+	if kind == "backdrop" || kind == "fanart" {
+		p = m.BackdropPath
+	}
+	if p == "" {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Image not found"})
+		return
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Image not found"})
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Image not found"})
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	ct := mime.TypeByExtension(ext)
+	if ct == "" {
+		ct = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", st.Size()))
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
+}
+
+func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request, path string) {
+	id := strings.TrimSuffix(strings.TrimPrefix(path, "Items/"), "/PlaybackInfo")
+	s.lib.mu.RLock()
+	idx, ok := s.lib.byID[id]
+	var m movie
+	if ok && idx < len(s.lib.movies) {
+		m = s.lib.movies[idx]
+	}
+	s.lib.mu.RUnlock()
+	if !ok {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Item not found"})
+		return
+	}
+	source := map[string]any{
+		"Id":                m.ID,
+		"Name":              "Default",
+		"Path":              m.PlayURL,
+		"Protocol":          "Http",
+		"Type":              "Default",
+		"Container":         "mp4",
+		"IsRemote":          true,
+		"SupportsDirectPlay": true,
+		"SupportsDirectStream": true,
+		"SupportsTranscoding": false,
+		"Size":              0,
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"MediaSources": []any{source},
+		"PlaySessionId": s.token,
+	})
+}
+
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, path string) {
+	seg := strings.Split(path, "/")
+	if len(seg) < 2 {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Not Found"})
+		return
+	}
+	id := seg[1]
+	s.lib.mu.RLock()
+	idx, ok := s.lib.byID[id]
+	var m movie
+	if ok && idx < len(s.lib.movies) {
+		m = s.lib.movies[idx]
+	}
+	s.lib.mu.RUnlock()
+	if !ok || m.PlayURL == "" {
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Stream not found"})
+		return
+	}
+	http.Redirect(w, r, m.PlayURL, http.StatusFound)
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
