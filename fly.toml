@@ -1,0 +1,31 @@
+app = "litepan-metatube"
+primary_region = "hkg"
+
+[build]
+  args = { BUILD_TAGS = "" }
+
+[env]
+  LITEPAN_DATA_DIR = "/data"
+  LITEPAN_STRM_DIR = "/data/strm"
+  LITEPAN_LISTEN = ":8080"
+  LITEPAN_LOG_LEVEL = "info"
+  TZ = "Asia/Shanghai"
+
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+[[mounts]]
+  source = "litepan_data"
+  destination = "/data"
