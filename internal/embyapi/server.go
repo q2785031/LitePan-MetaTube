@@ -101,8 +101,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	publicMedia := strings.Contains(path, "/Images/") ||
 		(strings.HasPrefix(path, "Videos/") && (strings.Contains(path, "/stream") || strings.Contains(path, "/original")))
 
-	// 其余接口需要 token
-	if !publicMedia && !s.authorized(r) {
+	// 所有 GET 查询均为只读，放行无 token 请求：部分客户端（如爆米花）在某些时机
+	// 不携带 token，若返回 401 会被判定为服务断开/连接错误。写操作仍需 token。
+	readOnly := r.Method == http.MethodGet ||
+		strings.EqualFold(path, "Users/Query") || strings.EqualFold(path, "Items/Query") ||
+		strings.HasSuffix(path, "/Items/Query")
+
+	if !publicMedia && !readOnly && !s.authorized(r) {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Unauthorized"})
 		return
 	}

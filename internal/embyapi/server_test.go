@@ -71,9 +71,9 @@ func TestEmbyPublicInfoAndAuth(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "LitePan") {
 		t.Fatalf("public info missing name: %s", rec.Body.String())
 	}
-	// 未认证 items 应 401
+	// 只读 items 无 token 也放行（避免爆米花丢 token 时被判连接失败）
 	rec = request(s, http.MethodGet, "/emby/Users/u/Items", "")
-	if rec.Code != http.StatusUnauthorized {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("items without token code=%d", rec.Code)
 	}
 }
