@@ -43,7 +43,7 @@ func parseTMDBIDQuery(query string) (string, bool) {
 }
 
 func (s *Service) searchMetaTubeCandidates(ctx context.Context, query string) ([]ScrapeSearchHit, error) {
-	results, err := s.newMetaTubeClient().search(ctx, query)
+	results, err := s.metaSearchWithFallback(ctx, query)
 	if err != nil {
 		return nil, err
 	}

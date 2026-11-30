@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"litepan/internal/domain"
 )
 
 // metaClient 是本地 metatube-server 的轻量 HTTP 客户端。
@@ -38,6 +40,72 @@ func (e *metaHTTPError) Error() string {
 	return fmt.Sprintf("MetaTube 返回 HTTP %d: %s", e.StatusCode, e.Body)
 }
 
+const metaUpstreamHint = "请为 metatube-server 配置代理，或清空「限定来源」/改用可访问的数据源"
+
+// friendlyMetaError 把 MetaTube 的上游失败转成可展示的业务错误。
+// 404 保留为 metaHTTPError，供搜索按「无结果」处理。
+func friendlyMetaError(err error) error {
+	var httpErr *metaHTTPError
+	if errors.As(err, &httpErr) {
+		if httpErr.StatusCode == http.StatusNotFound {
+			return err
+		}
+		if httpErr.StatusCode >= 500 {
+			return domain.Errorf(domain.CodeDriverError, "MetaTube 数据源请求失败（HTTP %d）：%s。%s",
+				httpErr.StatusCode, metaErrorMessage(httpErr.Body), metaUpstreamHint)
+		}
+		return domain.Errorf(domain.CodeDriverError, "MetaTube 返回 HTTP %d：%s",
+			httpErr.StatusCode, metaErrorMessage(httpErr.Body))
+	}
+	if ae, ok := domain.AsAppError(err); ok {
+		return ae
+	}
+	return domain.Wrap(domain.CodeDriverError, err)
+}
+
+// metaErrorMessage 从 MetaTube 的 JSON 信封中提取可读的上游错误。
+func metaErrorMessage(body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return "空响应"
+	}
+	var envelope struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(body), &envelope) == nil {
+		if msg := strings.TrimSpace(envelope.Error.Message); msg != "" {
+			return msg
+		}
+		if msg := strings.TrimSpace(envelope.Message); msg != "" {
+			return msg
+		}
+	}
+	if len(body) > 300 {
+		return body[:300] + "…"
+	}
+	return body
+}
+
+// isMetaUpstreamFailure 判断是否为上游站点不可达/超时，可用于降级重试。
+func isMetaUpstreamFailure(err error) bool {
+	var httpErr *metaHTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode >= 500
+	}
+	ae, ok := domain.AsAppError(err)
+	if !ok || ae.Code != domain.CodeDriverError {
+		return false
+	}
+	msg := strings.ToLower(ae.Message)
+	return strings.Contains(msg, "timeout") ||
+		strings.Contains(msg, "超时") ||
+		strings.Contains(msg, "http 5") ||
+		strings.Contains(msg, "数据源请求失败")
+}
+
 type metaSearchResult struct {
 	ID          string   `json:"id"`
 	Number      string   `json:"number"`
@@ -52,26 +120,26 @@ type metaSearchResult struct {
 }
 
 type metaMovieInfo struct {
-	ID             string   `json:"id"`
-	Number         string   `json:"number"`
-	Title          string   `json:"title"`
-	Summary        string   `json:"summary"`
-	Provider       string   `json:"provider"`
-	Homepage       string   `json:"homepage"`
-	Director       string   `json:"director"`
-	Actors         []string `json:"actors"`
-	ThumbURL       string   `json:"thumb_url"`
-	BigThumbURL    string   `json:"big_thumb_url"`
-	CoverURL       string   `json:"cover_url"`
-	BigCoverURL    string   `json:"big_cover_url"`
-	PreviewImages  []string `json:"preview_images"`
-	Maker          string   `json:"maker"`
-	Label          string   `json:"label"`
-	Series         string   `json:"series"`
-	Genres         []string `json:"genres"`
-	Score          float64  `json:"score"`
-	Runtime        int      `json:"runtime"`
-	ReleaseDate    any      `json:"release_date"`
+	ID            string   `json:"id"`
+	Number        string   `json:"number"`
+	Title         string   `json:"title"`
+	Summary       string   `json:"summary"`
+	Provider      string   `json:"provider"`
+	Homepage      string   `json:"homepage"`
+	Director      string   `json:"director"`
+	Actors        []string `json:"actors"`
+	ThumbURL      string   `json:"thumb_url"`
+	BigThumbURL   string   `json:"big_thumb_url"`
+	CoverURL      string   `json:"cover_url"`
+	BigCoverURL   string   `json:"big_cover_url"`
+	PreviewImages []string `json:"preview_images"`
+	Maker         string   `json:"maker"`
+	Label         string   `json:"label"`
+	Series        string   `json:"series"`
+	Genres        []string `json:"genres"`
+	Score         float64  `json:"score"`
+	Runtime       int      `json:"runtime"`
+	ReleaseDate   any      `json:"release_date"`
 }
 
 func (s *Service) newMetaTubeClient() *metaClient {
@@ -89,6 +157,24 @@ func (s *Service) newMetaTubeClientFrom(cfg Settings) *metaClient {
 		provider: strings.TrimSpace(cfg.MetaTubeProvider),
 		http:     &http.Client{Timeout: 120 * time.Second},
 	}
+}
+
+// metaSearchWithFallback 在「限定来源」的上游站点超时/5xx 时，自动去掉来源限制重试一次。
+// 手动匹配与自动刮削都走这里，避免单个失效来源导致整个搜索失败。
+func (s *Service) metaSearchWithFallback(ctx context.Context, title string) ([]metaSearchResult, error) {
+	client := s.newMetaTubeClient()
+	results, err := client.search(ctx, title)
+	if err == nil || strings.TrimSpace(client.provider) == "" || !isMetaUpstreamFailure(err) {
+		return results, err
+	}
+	fallback := *client
+	fallback.provider = ""
+	retryResults, retryErr := fallback.search(ctx, title)
+	if retryErr == nil {
+		return retryResults, nil
+	}
+	// 重试也失败时保留第一条更具体的错误（包含用户配置的来源信息）。
+	return nil, err
 }
 
 // TestMetaTube 用表单中的地址和 Token 做连通性测试，不写入设置。
@@ -113,17 +199,23 @@ func (c *metaClient) get(ctx context.Context, path string, query url.Values, out
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
-			return fmt.Errorf("MetaTube 响应超时（120 秒）：请确认服务端已启动且能访问数据源站点，必要时为 metatube-server 配置代理；原始错误：%v", err)
+			return domain.Errorf(domain.CodeDriverError,
+				"MetaTube 响应超时（120 秒）：请确认服务端已启动且能访问数据源站点。%s 原始错误：%v",
+				metaUpstreamHint, err)
 		}
-		return err
+		return domain.Wrap(domain.CodeDriverError, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return err
+		return domain.Wrap(domain.CodeDriverError, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &metaHTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		if resp.StatusCode == http.StatusNotFound {
+			// 搜索无结果的约定，交给调用方转成空列表。
+			return &metaHTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		}
+		return friendlyMetaError(&metaHTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))})
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("解析 MetaTube 响应失败: %w", err)
@@ -158,7 +250,7 @@ func (c *metaClient) search(ctx context.Context, title string) ([]metaSearchResu
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
 			return []metaSearchResult{}, nil
 		}
-		return nil, err
+		return nil, friendlyMetaError(err)
 	}
 	return env.Data, nil
 }
@@ -195,11 +287,11 @@ func (c *metaClient) download(ctx context.Context, rawURL string) ([]byte, error
 
 // matchMetaTube 用 MetaTube 搜索并按标题/番号挑出最合适的一部，再取详情写 NFO。
 func (s *Service) matchMetaTube(ctx context.Context, title string, year *int) (*scrapeInfo, error) {
-	client := s.newMetaTubeClient()
-	results, err := client.search(ctx, title)
+	results, err := s.metaSearchWithFallback(ctx, title)
 	if err != nil {
 		return nil, err
 	}
+	client := s.newMetaTubeClient()
 	if len(results) == 0 {
 		return nil, fmt.Errorf("MetaTube 无搜索结果：数据源站点不可达或该番号不存在（可查看 metatube-server 日志中各 provider 的错误）")
 	}

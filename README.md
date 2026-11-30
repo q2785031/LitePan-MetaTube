@@ -5,7 +5,7 @@
 > - **内置 MetaTube 服务**：官方 metatube-server 二进制已嵌入 exe/镜像，启动时自动在 `127.0.0.1:18080` 拉起并接管刮削地址，无需再单独部署第二个服务。设置里填非默认地址则改用外部服务；设 `LITEPAN_METATUBE_EXTERNAL=1` 可完全关闭内置服务。
 > - 增加 `build-windows-exe.bat`：构建 **免依赖单文件 Windows exe**（`CGO_ENABLED=0`，不需要装 Go / Node / Python / 运行库），双击运行后访问 `http://127.0.0.1:5211`。
 > - 增加 `fly.toml`：fly.io 部署配置（关闭 FUSE、8080 入口、Volume 持久化 `/data`）。部署前先创建 Volume：`fly volumes create litepan_data --region hkg --size 1`。
-> - 图片下载失败或搜索超时多为数据源站点不可达；MetaTube 搜索无结果时服务端返回 404，本版本已按“空结果”处理。
+> - 图片下载失败或搜索超时多为数据源站点不可达；MetaTube 搜索无结果时服务端返回 404，本版本已按“空结果”处理。上游站点超时/5xx 会显示具体错误原因，并在设置了「限定来源」时自动去掉限制重试；若全部来源都不可达，请为 metatube-server 配置代理（启动 exe 前设置 `HTTPS_PROXY`/`HTTP_PROXY`）。
 
 <a name="readme-top"></a>
 
