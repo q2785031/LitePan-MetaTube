@@ -2,15 +2,16 @@
 
 ARG DEBIAN_IMAGE=debian:bookworm-slim
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26.6-bookworm AS build
 
 WORKDIR /src
 
-# fly 构建机在海外，使用官方 proxy.golang.org；goproxy.cn 在海外经常超时。
-# 镜像 tags 用主版本 1.26，避免精确补丁标签不存在导致 pull 失败。
+# 与原版 LitePan 可部署配置保持一致：go.mod 要求 go 1.26.6，
+# GOTOOLCHAIN=local 不会自动下载 toolchain，因此镜像必须是精确的 1.26.6。
+# goproxy.cn 是原版验证过在 fly 构建机可用的代理。
 ENV GOTOOLCHAIN=local \
     CGO_ENABLED=0 \
-    GOPROXY=https://proxy.golang.org,direct
+    GOPROXY=https://goproxy.cn,direct
 ARG BUILD_TAGS=fuse
 
 COPY go.mod go.sum ./
