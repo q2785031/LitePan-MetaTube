@@ -551,7 +551,15 @@ func NewRouter(d Deps) http.Handler {
 	}
 	r.Handle("/*", spaHandler(sub))
 
-	return embyBypass(embySrv, davBypass(davSrv, r))
+	// 全局访问日志：记录 Filmly 等客户端所有请求（含落到前端兜底的请求），便于排查连接问题。
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua := r.UserAgent()
+		if strings.Contains(ua, "Filmly") {
+			apiLog.Info("filmly access", "method", r.Method, "path", r.URL.Path,
+				"query", r.URL.RawQuery)
+		}
+		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(w, r)
+	})
 }
 
 // embyBypass 旁路 Emby 兼容接口（爆米花等客户端使用）。

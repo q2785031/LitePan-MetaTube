@@ -377,6 +377,7 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"SupportsTranscoding": false,
 		"Size":                0,
 	}
+	dateCreated := m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	return map[string]any{
 		"Id":                 m.ID,
 		"Name":               m.Title,
@@ -392,15 +393,25 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"BackdropImageTags":  []string{stableID(m.ID + "backdrop")},
 		"People":             people,
 		"Genres":             genres,
-		"DateCreated":        m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"DateCreated":        dateCreated,
+		"PremiereDate":       dateCreated,
+		"SortName":           m.Title,
+		"ForcedSortName":     m.Title,
+		"ParentId":           moviesID,
+		"Chapters":           []any{},
+		"ChildCount":         0,
+		"CanDelete":          false,
+		"CanDownload":        true,
+		"PrimaryImageAspectRatio": 1.7777778,
 		"MediaSources":       []any{mediaSource},
 		"MediaSourceCount":   1,
 		"EnableMediaSourceDisplay": true,
-		"CanDownload":        true,
 		"SupportsMediaSource": true,
 		"UserData": map[string]any{
-			"Played":        false,
-			"PlaybackTicks": 0,
+			"Played":          false,
+			"PlaybackTicks":   0,
+			"CanDelete":       false,
+			"CanDownload":     true,
 		},
 	}
 }
