@@ -46,6 +46,8 @@ func New(configs domain.ConfigRepository, strmDir string, log *slog.Logger) *Ser
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.lib.refresh(false)
+	s.log.Info("emby request", "method", r.Method, "path", r.URL.Path,
+		"hasToken", r.Header.Get("X-Emby-Token") != "" || r.Header.Get("X-Emby-Authorization") != "" || r.Header.Get("Authorization") != "")
 	path := strings.TrimPrefix(r.URL.Path, "/emby")
 	// 兼容部分客户端拼接出 /emby/emby/... 的情况
 	for strings.HasPrefix(path, "/emby") {
@@ -67,8 +69,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 图片与视频流属于只读媒体读取，很多客户端请求时不带 token，放行避免海报/播放失败。
+	publicMedia := strings.Contains(path, "/Images/") ||
+		(strings.HasPrefix(path, "Videos/") && (strings.Contains(path, "/stream") || strings.Contains(path, "/original")))
+
 	// 其余接口需要 token
-	if !s.authorized(r) {
+	if !publicMedia && !s.authorized(r) {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Unauthorized"})
 		return
 	}
@@ -92,7 +98,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case strings.EqualFold(path, "System/Info"):
 		s.writeJSON(w, http.StatusOK, s.publicInfo())
+	case strings.EqualFold(path, "Users/Query"), strings.EqualFold(path, "Users"):
+		// 客户端列举用户
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"Items":            []any{s.user()},
+			"TotalRecordCount": 1,
+		})
+	case strings.HasPrefix(path, "Users/") && strings.Contains(path, "/Items/"):
+		// /Users/{id}/Items/{itemid} 形式，回退到 item 详情
+		s.handleItem(w, "Items/"+path[strings.LastIndex(path, "/")+1:])
+	case strings.EqualFold(path, "Items"):
+		s.handleItems(w, r)
+	case strings.HasPrefix(path, "Artists"), strings.HasPrefix(path, "Genres"),
+		strings.HasPrefix(path, "Studios"), strings.HasPrefix(path, "Movies"),
+		strings.HasPrefix(path, "Shows"), strings.HasPrefix(path, "Search"),
+		strings.HasPrefix(path, "LiveTv"), strings.HasPrefix(path, "Playlists"):
+		// 未实现的媒体分类统一返回空列表，避免客户端判定服务异常
+		s.writeJSON(w, http.StatusOK, map[string]any{"Items": []any{}, "TotalRecordCount": 0})
+	case strings.EqualFold(path, "Sessions"), strings.HasPrefix(path, "Sessions/"):
+		s.writeJSON(w, http.StatusOK, []any{})
+	case strings.HasPrefix(path, "System/"), strings.HasPrefix(path, "Branding"),
+		strings.HasPrefix(path, "Localization"), strings.HasPrefix(path, "DisplayPreferences"):
+		s.writeJSON(w, http.StatusOK, map[string]any{})
 	default:
+		// 未知 GET 接口返回空结果而非 404，部分客户端会把 404 当作服务断开
+		if r.Method == http.MethodGet && s.authorized(r) {
+			s.writeJSON(w, http.StatusOK, map[string]any{"Items": []any{}, "TotalRecordCount": 0})
+			return
+		}
+		s.log.Warn("emby unhandled", "path", path, "method", r.Method)
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"Message": "Not Found"})
 	}
 }
@@ -144,10 +178,19 @@ func (s *Server) authorized(r *http.Request) bool {
 		if auth == "" {
 			auth = r.Header.Get("Authorization")
 		}
-		if i := strings.Index(auth, "Token=\""); i >= 0 {
-			rest := auth[i+7:]
-			if j := strings.Index(rest, "\""); j >= 0 {
-				tok = rest[:j]
+		// 兼容 MediaBrowser Token="xxx" / Emby Token="xxx" / Token=xxx 等格式
+		for _, key := range []string{"Token=\"", "Token=", "token="} {
+			if i := strings.Index(auth, key); i >= 0 {
+				rest := strings.TrimSpace(auth[i+len(key):])
+				if strings.HasPrefix(auth, key[:6]) && strings.HasSuffix(key, "\"") {
+					if j := strings.Index(rest, "\""); j >= 0 {
+						tok = rest[:j]
+						break
+					}
+				} else if j := strings.IndexAny(rest, " ,\""); j >= 0 {
+					tok = rest[:j]
+					break
+				}
 			}
 		}
 	}
