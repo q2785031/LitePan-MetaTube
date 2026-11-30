@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,26 +67,49 @@ func main() {
 
 	// 内置 MetaTube 服务：默认自动拉起，用户可用 LITEPAN_METATUBE_EXTERNAL=1 关闭。
 	// 端口可用 LITEPAN_METATUBE_PORT 指定；地址通过环境变量告知刮削模块。
-	var embeddedMeta *embedded.Server
-	if strings.ToLower(strings.TrimSpace(os.Getenv("LITEPAN_METATUBE_EXTERNAL"))) != "1" {
-		port := embedded.DefaultPort
-		if raw := strings.TrimSpace(os.Getenv("LITEPAN_METATUBE_PORT")); raw != "" {
-			if n, aerr := strconv.Atoi(raw); aerr == nil && n > 0 {
-				port = n
-			}
-		}
-		embeddedMeta, err = embedded.Start(context.Background(), cfg.DataDir, port)
-		if err != nil {
-			logs.Root().Warn("内置 MetaTube 启动失败，将回退到外部服务地址", "err", err)
-			embeddedMeta = nil
-		} else {
-			embedded.ApplyEnv(embeddedMeta.BaseURL())
-			logs.Root().Info("内置 MetaTube 服务已就绪", "url", embeddedMeta.BaseURL())
+	//
+	// 关键：MetaTube 解压 + 子进程健康检查可能耗时数秒（fly.io 冷启动尤甚），若同步等待会
+	// 阻塞 HTTP 监听，导致反代在 8s 内连不上、客户端报"网络异常/尝试连接时发生错误"。
+	// 因此放到后台异步启动，主 HTTP（含 Emby 兼容层）先监听；刮削请求若早于就绪，
+	// strmscrape 侧已有超时重试，不影响 Emby 播放/浏览。
+	metaPort := embedded.DefaultPort
+	if raw := strings.TrimSpace(os.Getenv("LITEPAN_METATUBE_PORT")); raw != "" {
+		if n, aerr := strconv.Atoi(raw); aerr == nil && n > 0 {
+			metaPort = n
 		}
 	}
+	var embeddedMeta *embedded.Server
+	var metaMu sync.Mutex
+	metaReady := make(chan struct{})
+	metaCtx, metaCancel := context.WithCancel(context.Background())
+	if strings.ToLower(strings.TrimSpace(os.Getenv("LITEPAN_METATUBE_EXTERNAL"))) != "1" {
+		go func() {
+			defer close(metaReady)
+			srv, serr := embedded.Start(metaCtx, cfg.DataDir, metaPort)
+			if serr != nil {
+				logs.Root().Warn("内置 MetaTube 启动失败，将回退到外部服务地址", "err", serr)
+				return
+			}
+			embedded.ApplyEnv(srv.BaseURL())
+			metaMu.Lock()
+			embeddedMeta = srv
+			metaMu.Unlock()
+			logs.Root().Info("内置 MetaTube 服务已就绪", "url", srv.BaseURL())
+		}()
+	} else {
+		close(metaReady)
+	}
 	defer func() {
-		if embeddedMeta != nil {
-			if serr := embeddedMeta.Stop(); serr != nil {
+		metaCancel()
+		select {
+		case <-metaReady:
+		case <-time.After(2 * time.Second):
+		}
+		metaMu.Lock()
+		srv := embeddedMeta
+		metaMu.Unlock()
+		if srv != nil {
+			if serr := srv.Stop(); serr != nil {
 				logs.Root().Warn("内置 MetaTube 服务停止异常", "err", serr)
 			}
 		}
