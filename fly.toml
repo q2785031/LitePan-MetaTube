@@ -1,5 +1,5 @@
 app = "litepan-metatube"
-primary_region = "hkg"
+primary_region = "sin"
 
 [build]
   args = { BUILD_TAGS = "" }
