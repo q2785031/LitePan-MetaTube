@@ -556,7 +556,10 @@ func NewRouter(d Deps) http.Handler {
 		ua := req.UserAgent()
 		if strings.Contains(ua, "Filmly") {
 			apiLog.Info("filmly access", "method", req.Method, "path", req.URL.Path,
-				"query", req.URL.RawQuery)
+				"query", req.URL.RawQuery,
+				"token", req.Header.Get("X-Emby-Token"),
+				"auth", req.Header.Get("X-Emby-Authorization"),
+				"authorization", req.Header.Get("Authorization"))
 		}
 		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(w, req)
 	})
