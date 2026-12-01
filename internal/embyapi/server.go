@@ -432,9 +432,19 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"Size":                 0,
 	}
 	dateCreated := m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z")
+	// 真实 Emby 的 BaseItemDto 顶层带 PrimaryImageTag（与 ImageTags.Primary 同源），
+	// 爆米花等海报墙客户端直接读该顶层字段来拼 Images/Primary?tag= 请求；
+	// 缺失会被判定为"无海报/无效媒体项"，表现为反复拉列表后报连接错误。
+	primaryTag := imageTags["Primary"]
+	backdropTags := []string{}
+	if m.BackdropPath != "" {
+		backdropTags = append(backdropTags, stableID(m.ID+"backdrop"))
+	}
 	return map[string]any{
 		"Id":                       m.ID,
 		"Name":                     m.Title,
+		"ServerId":                 serverID,
+		"UserId":                   userID,
 		"Type":                     "Movie",
 		"MediaType":                "Video",
 		"ProductionYear":           year,
@@ -444,7 +454,8 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"Container":                "mp4",
 		"IsFolder":                 false,
 		"ImageTags":                imageTags,
-		"BackdropImageTags":        []string{stableID(m.ID + "backdrop")},
+		"PrimaryImageTag":          primaryTag,
+		"BackdropImageTags":        backdropTags,
 		"People":                   people,
 		"Genres":                   genres,
 		"DateCreated":              dateCreated,
@@ -452,6 +463,9 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"SortName":                 m.Title,
 		"ForcedSortName":           m.Title,
 		"ParentId":                 moviesID,
+		"PlayAccess":               "Full",
+		"LocationType":             "FileSystem",
+		"SourceType":               "Library",
 		"Chapters":                 []any{},
 		"ChildCount":               0,
 		"CanDelete":                false,
@@ -598,6 +612,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, path strin
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// 真实 Emby/Jellyfin 在响应里带这些头，部分客户端据此识别服务类型与版本。
+	w.Header().Set("X-Emby-Server-Id", serverID)
+	w.Header().Set("X-Emby-Version", "4.8.0.80")
+	w.Header().Set("X-Emby-Device-Id", "litepan-emby")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
