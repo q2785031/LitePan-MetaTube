@@ -85,16 +85,30 @@ func main() {
 	if strings.ToLower(strings.TrimSpace(os.Getenv("LITEPAN_METATUBE_EXTERNAL"))) != "1" {
 		go func() {
 			defer close(metaReady)
-			srv, serr := embedded.Start(metaCtx, cfg.DataDir, metaPort)
-			if serr != nil {
-				logs.Root().Warn("内置 MetaTube 启动失败，将回退到外部服务地址", "err", serr)
-				return
+			// 启动失败后台重试：trial 机器冷启动/SQLite 迁移慢时，首次 Start 可能超时
+			// 并把子进程杀掉。一次失败就放弃会导致头像/刮削长期不可用，因此持续重试。
+			const maxAttempts = 40
+			for attempt := 1; attempt <= maxAttempts; attempt++ {
+				if metaCtx.Err() != nil {
+					return
+				}
+				srv, serr := embedded.Start(metaCtx, cfg.DataDir, metaPort)
+				if serr == nil {
+					embedded.ApplyEnv(srv.BaseURL())
+					metaMu.Lock()
+					embeddedMeta = srv
+					metaMu.Unlock()
+					logs.Root().Info("内置 MetaTube 服务已就绪", "url", srv.BaseURL(), "attempt", attempt)
+					return
+				}
+				logs.Root().Warn("内置 MetaTube 启动失败，稍后重试", "err", serr, "attempt", attempt)
+				select {
+				case <-metaCtx.Done():
+					return
+				case <-time.After(10 * time.Second):
+				}
 			}
-			embedded.ApplyEnv(srv.BaseURL())
-			metaMu.Lock()
-			embeddedMeta = srv
-			metaMu.Unlock()
-			logs.Root().Info("内置 MetaTube 服务已就绪", "url", srv.BaseURL())
+			logs.Root().Warn("内置 MetaTube 多次启动失败，回退到外部服务地址")
 		}()
 	} else {
 		close(metaReady)
