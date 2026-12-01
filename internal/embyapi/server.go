@@ -535,10 +535,13 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"EnableMediaSourceDisplay": true,
 		"SupportsMediaSource":      true,
 		"UserData": map[string]any{
-			"Played":        false,
-			"PlaybackTicks": 0,
-			"CanDelete":     false,
-			"CanDownload":   true,
+			"Played":               false,
+			"PlaybackTicks":        0,
+			"PlaybackPositionTicks": 0,
+			"PlayCount":            0,
+			"IsFavorite":           false,
+			"CanDelete":            false,
+			"CanDownload":          true,
 		},
 	}
 }
