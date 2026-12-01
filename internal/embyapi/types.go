@@ -59,12 +59,18 @@ type library struct {
 	root     string
 	movies   []movie
 	byID     map[string]int
+	actors   map[string]string // stableID("person:"+name) -> 演员名，供演员头像反查
 	loaded   bool
 	lastScan time.Time
 }
 
 func newLibrary(root string) *library {
-	return &library{root: root, byID: make(map[string]int)}
+	return &library{root: root, byID: make(map[string]int), actors: make(map[string]string)}
+}
+
+// personID 生成演员的 Emby 项 ID（32 位十六进制，与 stableID 兼容）。
+func personID(name string) string {
+	return stableID("person:" + name)
 }
 
 func stableID(name string) string {
