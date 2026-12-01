@@ -68,24 +68,36 @@ func newLibrary(root string) *library {
 }
 
 func stableID(name string) string {
-	// Emby item id 要求 32 位十六进制；用文件名做 FNV-1a 散列生成稳定 id。
+	// Emby item id 要求 32 位十六进制且每个条目唯一。
+	// 注意：uint64 只有 8 字节，不能用同一个 h 循环 16 次填充——那样后 8 字节
+	// 全是 0（或同一个固定常量异或值），导致所有 id 尾部相同、客户端判定为
+	// 重复/无效媒体项，表现为反复拉列表却不加载海报。
+	// 正确做法：用两个不同种子各算一个 FNV-1a 64 位散列，拼成 16 字节。
 	const offset = 14695981039346656037
 	const prime = 1099511628211
-	var h uint64 = offset
-	for i := 0; i < len(name); i++ {
-		h ^= uint64(name[i])
-		h *= prime
+	hash := func(seed uint64) uint64 {
+		h := seed
+		for i := 0; i < len(name); i++ {
+			h ^= uint64(name[i])
+			h *= prime
+		}
+		return h
 	}
+	hi := hash(offset)                      // 前 8 字节
+	lo := hash(offset ^ 0x9e3779b97f4a7c15) // 后 8 字节，独立种子
 	const digits = "0123456789abcdef"
 	b := [32]byte{}
 	for i := 0; i < 16; i++ {
-		v := h & 0xff
+		var v uint64
+		if i < 8 {
+			v = hi & 0xff
+			hi >>= 8
+		} else {
+			v = lo & 0xff
+			lo >>= 8
+		}
 		b[i*2] = digits[v>>4]
 		b[i*2+1] = digits[v&0x0f]
-		h = h >> 8
-		if i == 7 {
-			h = h ^ 0x9e3779b97f4a7c15
-		}
 	}
 	return string(b[:])
 }

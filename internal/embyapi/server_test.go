@@ -141,3 +141,31 @@ func TestEmbyItemsAndImages(t *testing.T) {
 		t.Fatalf("playbackinfo code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestStableIDUnique(t *testing.T) {
+	names := []string{
+		"ABP-159.strm", "PPPE-062-restored-wm.strm", "STSK-042.restored.mp4",
+		"MIDE-001.mp4", "MIDE-002.mp4", "abc.strm", "abd.strm",
+	}
+	seen := map[string]string{}
+	for _, n := range names {
+		id := stableID(n)
+		if len(id) != 32 {
+			t.Fatalf("stableID(%q) length=%d, want 32: %s", n, len(id), id)
+		}
+		if prev, ok := seen[id]; ok {
+			t.Fatalf("collision: %q and %q both -> %s", prev, n, id)
+		}
+		seen[id] = n
+	}
+	// 后 16 位（后 8 字节）不能对所有输入都相同——旧实现正是这里出错，
+	// 导致所有 item id 尾部一致、客户端判定重复而反复拉列表。
+	tails := map[string]bool{}
+	for _, n := range names {
+		id := stableID(n)
+		tails[id[16:]] = true
+	}
+	if len(tails) < len(names) {
+		t.Fatalf("id tails not unique: only %d distinct tails for %d names", len(tails), len(names))
+	}
+}
