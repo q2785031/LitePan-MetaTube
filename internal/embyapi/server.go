@@ -611,11 +611,22 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, path strin
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
+	// 关键：先序列化到内存再一次性写出，带 Content-Length。
+	// 之前用 json.NewEncoder(w) 直写会产生 transfer-encoding: chunked，
+	// 爆米花等基于 OkHttp 的客户端对 chunked 的 Emby JSON 解析异常，
+	// 表现为拿到 200 却反复重试并最终报"尝试连接时发生错误"。
+	body, err := json.Marshal(v)
+	if err != nil {
+		status = http.StatusInternalServerError
+		body = []byte(`{"Message":"marshal error"}`)
+	}
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	// 真实 Emby/Jellyfin 在响应里带这些头，部分客户端据此识别服务类型与版本。
 	w.Header().Set("X-Emby-Server-Id", serverID)
 	w.Header().Set("X-Emby-Version", "4.8.0.80")
 	w.Header().Set("X-Emby-Device-Id", "litepan-emby")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(body)
 }
