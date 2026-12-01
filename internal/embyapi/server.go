@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"litepan/internal/domain"
@@ -31,6 +32,14 @@ type Server struct {
 	configs domain.ConfigRepository
 	lib     *library
 	token   string
+	// actorImages 缓存演员头像：key=演员名，value=*actorImage（JPEG 字节）。
+	// 演员头像来自 MetaTube 在线搜索，较慢，缓存避免详情页反复请求。
+	actorImages sync.Map
+}
+
+type actorImage struct {
+	data []byte
+	ok   bool // true 表示成功取到图，false 表示确实无头像（也缓存，避免反复搜索）
 }
 
 func New(configs domain.ConfigRepository, strmDir string, log *slog.Logger) *Server {
@@ -457,13 +466,16 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	for _, a := range m.Actors {
 		// 爆米花用 Moshi 解析 People，Id/Name/Type 为必填非空字段，
 		// 缺失会导致整条详情反序列化失败（表现为详情页/播放报连接错误）。
+		// PrimaryImageTag 非空才会触发客户端请求 /Items/{personId}/Images/Primary
+		// 拉取演员头像；tag 用 personID 保证稳定。
+		pid := personID(a)
 		people = append(people, map[string]any{
-			"Id":               stableID("person:" + a),
-			"Name":             a,
-			"Type":             "Actor",
-			"Role":             "",
-			"PrimaryImageTag":  "",
-			"ImageTags":        map[string]string{},
+			"Id":                pid,
+			"Name":              a,
+			"Type":              "Actor",
+			"Role":              "",
+			"PrimaryImageTag":   pid,
+			"ImageTags":         map[string]string{"Primary": pid},
 			"BackdropImageTags": []string{},
 		})
 	}
@@ -592,6 +604,17 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request, path string
 	}
 	id := parts[1]
 	kind := strings.ToLower(parts[3]) // primary / backdrop
+
+	// 演员头像：id 是 personID（stableID("person:"+name)），反查演员名后
+	// 通过 MetaTube 在线搜索获取头像并代理返回。
+	s.lib.mu.RLock()
+	actorName, isActor := s.lib.actors[id]
+	s.lib.mu.RUnlock()
+	if isActor && (kind == "primary" || kind == "") {
+		s.serveActorImage(w, actorName)
+		return
+	}
+
 	s.lib.mu.RLock()
 	idx, ok := s.lib.byID[id]
 	var m movie
