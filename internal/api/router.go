@@ -554,14 +554,23 @@ func NewRouter(d Deps) http.Handler {
 	// 全局访问日志：记录 Filmly 等客户端所有请求（含落到前端兜底的请求），便于排查连接问题。
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		ua := req.UserAgent()
-		if strings.Contains(ua, "Filmly") {
+		// 记录所有 /emby 与 Emby 特征路径请求（不限 UA），避免客户端用非 Filmly UA
+		// 请求时落到 SPA 返回 HTML 而日志不可见的盲点。
+		isEmbyReq := strings.HasPrefix(req.URL.Path, "/emby") || strings.HasPrefix(req.URL.Path, "/Emby")
+		if isEmbyReq || strings.Contains(ua, "Filmly") {
 			apiLog.Info("filmly access", "method", req.Method, "path", req.URL.Path,
-				"query", req.URL.RawQuery,
+				"query", req.URL.RawQuery, "ua", ua,
 				"token", req.Header.Get("X-Emby-Token"),
 				"auth", req.Header.Get("X-Emby-Authorization"),
 				"authorization", req.Header.Get("Authorization"))
 		}
-		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(w, req)
+		// 用 chi 自带的记录 wrapper 捕获响应状态，标记落到 SPA 的请求（客户端拿到 HTML 会解析失败）。
+		wrapped := chimw.NewWrapResponseWriter(w, req.ProtoMajor)
+		embyBypass(embySrv, davBypass(davSrv, r)).ServeHTTP(wrapped, req)
+		if isEmbyReq && wrapped.Status() != 0 {
+			apiLog.Info("emby access result", "path", req.URL.Path, "status", wrapped.Status(),
+				"contentType", wrapped.Header().Get("Content-Type"))
+		}
 	})
 }
 

@@ -235,9 +235,12 @@ func (s *Server) user() map[string]any {
 			"EnableRemoteAccess":      true,
 			"MaxSimultaneousSessions": 0,
 		},
+		// 客户端（如爆米花）会读 User.Configuration 里的端口重建连接。
+		// 必须与公网实际入口一致（443），否则它会去连 8096/8920 不通的端口，
+		// 表现为服务端全 200、客户端却报"尝试连接时发生错误"。
 		"Configuration": map[string]any{
-			"HttpServerPort":  8096,
-			"HttpsServerPort": 8920,
+			"HttpServerPort":  443,
+			"HttpsServerPort": 443,
 		},
 	}
 }
@@ -460,10 +463,20 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	if genres == nil {
 		genres = []string{}
 	}
-	// Emby 客户端（含爆米花）依赖 MediaSources 判断影片是否可播放；
-	// 没有它时列表虽返回但无法进入播放，表现为"获取不到影片资源"。
+	// Emby 客户端（含爆米花）依赖 MediaSources 判断影片是否可播放。
+	// 必须有 video MediaStream 与非零 RunTimeTicks，否则客户端会把媒体项
+	// 判定为无效（不加载海报、反复拉列表后报连接错误）。
+	runTimeTicks := int64(90 * 60 * 10_000_000) // 默认 90 分钟，仅用于占位让客户端识别为有效视频
+	mediaStreams := []any{
+		map[string]any{
+			"Codec": "h264", "Type": "Video", "IsInterlaced": false,
+			"Width": 1920, "Height": 1080, "BitRate": 4_000_000,
+			"IsDefault": true, "IsForced": false, "Index": 0,
+			"DisplayOrder": 0, "SupportsExternalStream": false,
+		},
+	}
 	mediaSource := map[string]any{
-		"Id":                   m.ID,
+		"Id":                   m.ID + "src",
 		"Name":                 "Default",
 		"Path":                 m.PlayURL,
 		"Protocol":             "Http",
@@ -473,7 +486,9 @@ func (s *Server) itemDTO(m movie) map[string]any {
 		"SupportsDirectPlay":   true,
 		"SupportsDirectStream": true,
 		"SupportsTranscoding":  false,
-		"Size":                 0,
+		"Size":                 4_000_000_000, // 非零，客户端据此认为有实际媒体内容
+		"RunTimeTicks":         runTimeTicks,
+		"MediaStreams":         mediaStreams,
 	}
 	dateCreated := m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	// 真实 Emby 的 BaseItemDto 顶层带 PrimaryImageTag（与 ImageTags.Primary 同源），
