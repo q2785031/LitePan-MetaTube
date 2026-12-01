@@ -32,14 +32,13 @@ type Server struct {
 	configs domain.ConfigRepository
 	lib     *library
 	token   string
-	// actorImages 缓存演员头像：key=演员名，value=*actorImage（JPEG 字节）。
-	// 演员头像来自 MetaTube 在线搜索，较慢，缓存避免详情页反复请求。
-	actorImages sync.Map
+	// actorLoading 对同一演员的头像请求做并发去重，避免详情页瞬间发出多个重复搜索。
+	actorLoading sync.Map // personID -> *sync.Mutex
 }
 
 type actorImage struct {
 	data []byte
-	ok   bool // true 表示成功取到图，false 表示确实无头像（也缓存，避免反复搜索）
+	ok   bool
 }
 
 func New(configs domain.ConfigRepository, strmDir string, log *slog.Logger) *Server {
