@@ -283,6 +283,26 @@ func (s *Server) authorized(r *http.Request) bool {
 	return tok != "" && tok == s.token
 }
 
+// parseEmbyAuthHeader 解析客户端 X-Emby-Authorization 头里的 key="value" 字段。
+// 形如：Emby UserId="...", Device="PJD110", DeviceId="14189f91f2fd9d39", Version="2.12.14"
+// 或：MediaBrowser Client="Filmly", Device="x", DeviceId="x", Version="2.12.14"
+func parseEmbyAuthHeader(h string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(h, ",") {
+		part = strings.TrimSpace(part)
+		i := strings.Index(part, `="`)
+		if i <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(part[:i])
+		rest := part[i+2:]
+		if j := strings.Index(rest, `"`); j >= 0 {
+			out[key] = rest[:j]
+		}
+	}
+	return out
+}
+
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	var payload struct {
@@ -315,16 +335,40 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Invalid username or password"})
 		return
 	}
-	// 补全 SessionInfo：真实 Emby 客户端（含爆米花）会校验 PlayState/Capabilities 等字段，
-	// 缺失时会认为会话无效、反复重新认证并最终报"尝试连接时发生错误"。
+	// 关键：SessionInfo 的 Client/DeviceId/DeviceName/ApplicationVersion 必须原样回填
+	// 客户端在 X-Emby-Authorization 头里上报的真实值。之前写死 "LitePan"/"litepan-device"，
+	// 爆米花发现会话设备身份与自己不符（它后续请求带 DeviceId="14189f91f2fd9d39"），
+	// 判定会话无效 → 反复拉 Users/Items 重建会话 → 全 200 仍报"尝试连接时发生错误"。
+	authFields := parseEmbyAuthHeader(r.Header.Get("X-Emby-Authorization"))
+	sessionClient := authFields["Client"]
+	if sessionClient == "" {
+		sessionClient = r.URL.Query().Get("X-Emby-Client")
+	}
+	if sessionClient == "" {
+		sessionClient = "LitePan"
+	}
+	sessionDeviceID := authFields["DeviceId"]
+	if sessionDeviceID == "" {
+		sessionDeviceID = "litepan-device"
+	}
+	sessionDeviceName := authFields["Device"]
+	if sessionDeviceName == "" {
+		sessionDeviceName = "LitePan"
+	}
+	sessionVersion := authFields["Version"]
+	if sessionVersion == "" {
+		sessionVersion = "4.8.0.80"
+	}
+	s.log.Info("emby auth session device", "client", sessionClient,
+		"deviceId", sessionDeviceID, "deviceName", sessionDeviceName, "version", sessionVersion)
 	sessionInfo := map[string]any{
 		"Id":                     s.token,
 		"UserId":                 userID,
-		"Client":                 "LitePan",
-		"DeviceId":               "litepan-device",
-		"DeviceName":             "LitePan",
-		"ClientType":             "",
-		"ApplicationVersion":     "4.8.0.80",
+		"Client":                 sessionClient,
+		"DeviceId":               sessionDeviceID,
+		"DeviceName":             sessionDeviceName,
+		"ClientType":             authFields["ClientType"],
+		"ApplicationVersion":     sessionVersion,
 		"RemoteEndPoint":         "",
 		"PlayableMediaTypes":     "Video",
 		"SupportedMediaTypes":    "Video",
