@@ -18,28 +18,28 @@ const (
 
 // movie 是一部 STRM 影片在 Emby 里的表示。
 type movie struct {
-	ID          string
-	Title       string
-	Year        string
-	Plot        string
-	Actors      []string
-	Genres      []string
-	Rating      float64
-	FilePath    string // .strm 文件路径
-	PlayURL     string // .strm 第一行播放地址
-	PosterPath  string
+	ID           string
+	Title        string
+	Year         string
+	Plot         string
+	Actors       []string
+	Genres       []string
+	Rating       float64
+	FilePath     string // .strm 文件路径
+	PlayURL      string // .strm 第一行播放地址
+	PosterPath   string
 	BackdropPath string
-	AddedAt     time.Time
+	AddedAt      time.Time
 }
 
 type movieNFO struct {
 	XMLName   xml.Name
-	Title     string       `xml:"title"`
-	Year      string       `xml:"year,omitempty"`
-	Plot      string       `xml:"plot,omitempty"`
-	Actors    []nfoActor   `xml:"actor,omitempty"`
-	Genres    []string     `xml:"genre,omitempty"`
-	Rating    string       `xml:"rating,omitempty"`
+	Title     string        `xml:"title"`
+	Year      string        `xml:"year,omitempty"`
+	Plot      string        `xml:"plot,omitempty"`
+	Actors    []nfoActor    `xml:"actor,omitempty"`
+	Genres    []string      `xml:"genre,omitempty"`
+	Rating    string        `xml:"rating,omitempty"`
 	UniqueIDs []nfoUniqueID `xml:"uniqueid,omitempty"`
 }
 
@@ -55,11 +55,11 @@ type nfoUniqueID struct {
 
 // library 缓存扫描结果，文件变更后按需刷新。
 type library struct {
-	mu      sync.RWMutex
-	root    string
-	movies  []movie
-	byID    map[string]int
-	loaded  bool
+	mu       sync.RWMutex
+	root     string
+	movies   []movie
+	byID     map[string]int
+	loaded   bool
 	lastScan time.Time
 }
 

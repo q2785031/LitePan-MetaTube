@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"litepan/internal/domain"
 	"litepan/pkg/security"
@@ -187,44 +188,57 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) publicInfo() map[string]any {
 	return map[string]any{
-		"ServerName":             serverName,
-		"Version":                "4.8.0.80",
-		"ProductName":            "Emby Server",
-		"Id":                     serverID,
-		"ServerId":               serverID,
-		"OperatingSystem":        "Linux",
-		"StartupWizardCompleted": true,
-		"HasUpdateAvailable":     false,
-		"LocalAddress":           "",
-		"RemoteAddress":          "",
-		"ApiExtensions":          []string{},
-		"MacAddress":             "",
-		"ProgramDataPath":        "/data",
-		"ItemsByNamePath":        "/data",
-		"TranscodeTempPath":      "/tmp",
-		"CachePath":              "/tmp",
-		"LogPath":                "/tmp",
-		"HttpServerPort":         443,
-		"HttpsServerPort":        443,
-		"SupportsHttps":          true,
+		"ServerName":              serverName,
+		"Version":                 "4.8.0.80",
+		"ProductName":             "Emby Server",
+		"Id":                      serverID,
+		"ServerId":                serverID,
+		"OperatingSystem":         "Linux",
+		"StartupWizardCompleted":  true,
+		"HasUpdateAvailable":      false,
+		"LocalAddress":            "",
+		"RemoteAddress":           "",
+		"ApiExtensions":           []string{},
+		"MacAddress":              "",
+		"ProgramDataPath":         "/data",
+		"ItemsByNamePath":         "/data",
+		"TranscodeTempPath":       "/tmp",
+		"CachePath":               "/tmp",
+		"LogPath":                 "/tmp",
+		"HttpServerPort":          443,
+		"HttpsServerPort":         443,
+		"SupportsHttps":           true,
 		"IsStartupWizardComplete": true,
 	}
 }
 
 func (s *Server) user() map[string]any {
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	return map[string]any{
-		"Id":              userID,
-		"Name":            s.username(context.Background()),
-		"ServerId":        serverID,
-		"HasPassword":     true,
+		"Id":                    userID,
+		"Name":                  s.username(context.Background()),
+		"ServerId":              serverID,
+		"HasPassword":           true,
 		"HasConfiguredPassword": true,
-		"EnableAutoLogin": false,
+		"EnableAutoLogin":       false,
+		"LastLoginDate":         now,
+		"LastActivityDate":      now,
+		"ConnectLinkResult":     nil,
 		"Policy": map[string]any{
-			"IsAdministrator": true,
-			"EnableMediaPlayback": true,
-			"EnableAllFolders": true,
+			"IsAdministrator":         true,
+			"EnableMediaPlayback":     true,
+			"EnableAllFolders":        true,
+			"EnableAllChannels":       true,
+			"EnableAllDevices":        true,
+			"IsHidden":                false,
+			"IsDisabled":              false,
+			"EnableRemoteAccess":      true,
+			"MaxSimultaneousSessions": 0,
 		},
-		"Configuration": map[string]any{},
+		"Configuration": map[string]any{
+			"HttpServerPort":  8096,
+			"HttpsServerPort": 8920,
+		},
 	}
 }
 
@@ -290,13 +304,48 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	expectedUser := s.username(ctx)
+	// 记录认证请求细节，便于排查客户端拿到 200 仍判定连接失败的问题（密码脱敏）。
+	s.log.Info("emby authenticate input",
+		"username", payload.Username,
+		"hasPw", payload.Pw != "",
+		"body", string(body),
+		"authHeader", r.Header.Get("X-Emby-Authorization"),
+		"clientQuery", r.URL.Query().Get("X-Emby-Client"))
 	if payload.Username != expectedUser || !s.checkPassword(ctx, payload.Pw) {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]any{"Message": "Invalid username or password"})
 		return
 	}
+	// 补全 SessionInfo：真实 Emby 客户端（含爆米花）会校验 PlayState/Capabilities 等字段，
+	// 缺失时会认为会话无效、反复重新认证并最终报"尝试连接时发生错误"。
+	sessionInfo := map[string]any{
+		"Id":                     s.token,
+		"UserId":                 userID,
+		"Client":                 "LitePan",
+		"DeviceId":               "litepan-device",
+		"DeviceName":             "LitePan",
+		"ClientType":             "",
+		"ApplicationVersion":     "4.8.0.80",
+		"RemoteEndPoint":         "",
+		"PlayableMediaTypes":     "Video",
+		"SupportedMediaTypes":    "Video",
+		"SupportsRemoteControl":  true,
+		"AdditionalUsers":        []any{},
+		"NowViewingItem":         nil,
+		"TranscodingProfileList": nil,
+		"PlayState": map[string]any{
+			"CanSeek":    false,
+			"IsPaused":   false,
+			"RepeatMode": "RepeatNone",
+		},
+		"Capabilities": map[string]any{
+			"PlayableMediaTypes":   "Video",
+			"SupportsMediaControl": true,
+			"SupportedCommands":    []string{},
+		},
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"User":        s.user(),
-		"SessionInfo": map[string]any{"Id": s.token, "UserId": userID, "Client": "LitePan"},
+		"SessionInfo": sessionInfo,
 		"AccessToken": s.token,
 		"ServerId":    serverID,
 	})
@@ -319,16 +368,16 @@ func (s *Server) checkPassword(ctx context.Context, password string) bool {
 
 func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	view := map[string]any{
-		"Id":            moviesID,
-		"Name":          "电影",
+		"Id":             moviesID,
+		"Name":           "电影",
 		"CollectionType": "movies",
-		"ItemType":      "CollectionFolder",
-		"IsFolder":      true,
-		"ChildCount":    len(s.lib.movies),
-		"ImageTags":     map[string]string{"Primary": stableID("movies-view")},
+		"ItemType":       "CollectionFolder",
+		"IsFolder":       true,
+		"ChildCount":     len(s.lib.movies),
+		"ImageTags":      map[string]string{"Primary": stableID("movies-view")},
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"Items":           []any{view},
+		"Items":            []any{view},
 		"TotalRecordCount": 1,
 	})
 }
@@ -370,53 +419,53 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	// Emby 客户端（含爆米花）依赖 MediaSources 判断影片是否可播放；
 	// 没有它时列表虽返回但无法进入播放，表现为"获取不到影片资源"。
 	mediaSource := map[string]any{
-		"Id":                  m.ID,
-		"Name":                "Default",
-		"Path":                m.PlayURL,
-		"Protocol":            "Http",
-		"Type":                "Default",
-		"Container":           "mp4",
-		"IsRemote":            true,
-		"SupportsDirectPlay":  true,
+		"Id":                   m.ID,
+		"Name":                 "Default",
+		"Path":                 m.PlayURL,
+		"Protocol":             "Http",
+		"Type":                 "Default",
+		"Container":            "mp4",
+		"IsRemote":             true,
+		"SupportsDirectPlay":   true,
 		"SupportsDirectStream": true,
-		"SupportsTranscoding": false,
-		"Size":                0,
+		"SupportsTranscoding":  false,
+		"Size":                 0,
 	}
 	dateCreated := m.AddedAt.UTC().Format("2006-01-02T15:04:05.000Z")
 	return map[string]any{
-		"Id":                 m.ID,
-		"Name":               m.Title,
-		"Type":               "Movie",
-		"MediaType":          "Video",
-		"ProductionYear":     year,
-		"Overview":           m.Plot,
-		"CommunityRating":    m.Rating,
-		"Path":               m.PlayURL,
-		"Container":          "mp4",
-		"IsFolder":           false,
-		"ImageTags":          imageTags,
-		"BackdropImageTags":  []string{stableID(m.ID + "backdrop")},
-		"People":             people,
-		"Genres":             genres,
-		"DateCreated":        dateCreated,
-		"PremiereDate":       dateCreated,
-		"SortName":           m.Title,
-		"ForcedSortName":     m.Title,
-		"ParentId":           moviesID,
-		"Chapters":           []any{},
-		"ChildCount":         0,
-		"CanDelete":          false,
-		"CanDownload":        true,
-		"PrimaryImageAspectRatio": 1.7777778,
-		"MediaSources":       []any{mediaSource},
-		"MediaSourceCount":   1,
+		"Id":                       m.ID,
+		"Name":                     m.Title,
+		"Type":                     "Movie",
+		"MediaType":                "Video",
+		"ProductionYear":           year,
+		"Overview":                 m.Plot,
+		"CommunityRating":          m.Rating,
+		"Path":                     m.PlayURL,
+		"Container":                "mp4",
+		"IsFolder":                 false,
+		"ImageTags":                imageTags,
+		"BackdropImageTags":        []string{stableID(m.ID + "backdrop")},
+		"People":                   people,
+		"Genres":                   genres,
+		"DateCreated":              dateCreated,
+		"PremiereDate":             dateCreated,
+		"SortName":                 m.Title,
+		"ForcedSortName":           m.Title,
+		"ParentId":                 moviesID,
+		"Chapters":                 []any{},
+		"ChildCount":               0,
+		"CanDelete":                false,
+		"CanDownload":              true,
+		"PrimaryImageAspectRatio":  1.7777778,
+		"MediaSources":             []any{mediaSource},
+		"MediaSourceCount":         1,
 		"EnableMediaSourceDisplay": true,
-		"SupportsMediaSource": true,
+		"SupportsMediaSource":      true,
 		"UserData": map[string]any{
-			"Played":          false,
-			"PlaybackTicks":   0,
-			"CanDelete":       false,
-			"CanDownload":     true,
+			"Played":        false,
+			"PlaybackTicks": 0,
+			"CanDelete":     false,
+			"CanDownload":   true,
 		},
 	}
 }
@@ -425,12 +474,12 @@ func (s *Server) handleItem(w http.ResponseWriter, path string) {
 	id := strings.TrimPrefix(path, "Items/")
 	if id == moviesID || id == rootViewID {
 		s.writeJSON(w, http.StatusOK, map[string]any{
-			"Id":            id,
-			"Name":          "电影",
+			"Id":             id,
+			"Name":           "电影",
 			"CollectionType": "movies",
-			"ItemType":      "CollectionFolder",
-			"IsFolder":      true,
-			"ChildCount":    len(s.lib.movies),
+			"ItemType":       "CollectionFolder",
+			"IsFolder":       true,
+			"ChildCount":     len(s.lib.movies),
 		})
 		return
 	}
@@ -508,20 +557,20 @@ func (s *Server) handlePlaybackInfo(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	source := map[string]any{
-		"Id":                m.ID,
-		"Name":              "Default",
-		"Path":              m.PlayURL,
-		"Protocol":          "Http",
-		"Type":              "Default",
-		"Container":         "mp4",
-		"IsRemote":          true,
-		"SupportsDirectPlay": true,
+		"Id":                   m.ID,
+		"Name":                 "Default",
+		"Path":                 m.PlayURL,
+		"Protocol":             "Http",
+		"Type":                 "Default",
+		"Container":            "mp4",
+		"IsRemote":             true,
+		"SupportsDirectPlay":   true,
 		"SupportsDirectStream": true,
-		"SupportsTranscoding": false,
-		"Size":              0,
+		"SupportsTranscoding":  false,
+		"Size":                 0,
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"MediaSources": []any{source},
+		"MediaSources":  []any{source},
 		"PlaySessionId": s.token,
 	})
 }
