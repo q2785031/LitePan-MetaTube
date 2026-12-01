@@ -117,8 +117,9 @@ func Start(ctx context.Context, dataDir string, port int) (*Server, error) {
 	}
 	s := &Server{cmd: cmd, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), port: port}
 
-	// 等待健康检查通过（最多 30 秒），期间进程退出则直接报错。
-	deadline := time.Now().Add(30 * time.Second)
+	// 等待健康检查通过（最多 90 秒）。trial 机器冷启动 + SQLite 迁移可能很慢，
+	// 30 秒窗口容易误判为失败并把子进程杀掉。
+	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			_ = s.Stop()
