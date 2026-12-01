@@ -65,8 +65,14 @@ func (l *library) refresh(force bool) {
 	sortMovies(movies)
 	l.movies = movies
 	l.byID = make(map[string]int, len(movies))
+	l.actors = make(map[string]string)
 	for i, m := range movies {
 		l.byID[m.ID] = i
+		for _, a := range m.Actors {
+			if a != "" {
+				l.actors[personID(a)] = a
+			}
+		}
 	}
 	l.loaded = true
 	l.lastScan = time.Now()
