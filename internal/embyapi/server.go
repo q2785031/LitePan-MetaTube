@@ -455,7 +455,17 @@ func (s *Server) itemDTO(m movie) map[string]any {
 	}
 	people := make([]any, 0, len(m.Actors))
 	for _, a := range m.Actors {
-		people = append(people, map[string]any{"Name": a, "Type": "Actor", "Role": ""})
+		// 爆米花用 Moshi 解析 People，Id/Name/Type 为必填非空字段，
+		// 缺失会导致整条详情反序列化失败（表现为详情页/播放报连接错误）。
+		people = append(people, map[string]any{
+			"Id":               stableID("person:" + a),
+			"Name":             a,
+			"Type":             "Actor",
+			"Role":             "",
+			"PrimaryImageTag":  "",
+			"ImageTags":        map[string]string{},
+			"BackdropImageTags": []string{},
+		})
 	}
 	imageTags := map[string]string{}
 	if m.PosterPath != "" {
