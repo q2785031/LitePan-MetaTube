@@ -88,7 +88,12 @@ type metaActorEnvelope struct {
 }
 
 // 后台预取不阻塞客户端，可给较长超时以适配慢速外部数据源。
-const actorRequestTimeout = 45 * time.Second
+const (
+	actorRequestTimeout = 45 * time.Second
+	actorSearchTimeout  = 15 * time.Second
+	actorSearchRetries  = 6
+	actorRetryInterval  = 5 * time.Second
+)
 
 func (s *Server) fetchActorImage(name string) *actorImage {
 	client := &http.Client{Timeout: actorRequestTimeout}
@@ -97,23 +102,34 @@ func (s *Server) fetchActorImage(name string) *actorImage {
 	q.Set("q", name)
 	searchURL := metaTubeBase() + "/v1/actors/search?" + q.Encode()
 
-	// 1. 搜索演员（后台异步执行，给足超时适配慢速外部数据源）。
-	ctx, cancel := context.WithTimeout(context.Background(), actorRequestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
-	if err != nil {
-		return &actorImage{}
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		s.log.Warn("演员头像搜索失败", "name", name, "error", err)
-		return &actorImage{}
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	resp.Body.Close()
-	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &actorImage{}
+	// 1. 搜索演员。fly trial 机器反复停机重启，MetaTube 子进程冷启动需十几秒才监听
+	// 18080，此窗口内请求必然 connection refused。后台异步不阻塞客户端，因此多次重试
+	// 覆盖就绪窗口；一旦某个演员成功缓存到磁盘，重启后即秒回。
+	var body []byte
+	for attempt := 0; attempt < actorSearchRetries; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), actorSearchTimeout)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
+		if err != nil {
+			cancel()
+			return &actorImage{}
+		}
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err == nil {
+			body, err = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			resp.Body.Close()
+			cancel()
+			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && len(body) > 0 {
+				break
+			}
+			body = nil
+		} else {
+			cancel()
+		}
+		s.log.Warn("演员头像搜索失败，稍后重试", "name", name, "attempt", attempt+1, "error", err)
+		if attempt < actorSearchRetries-1 {
+			time.Sleep(actorRetryInterval)
+		}
 	}
 	if len(body) == 0 {
 		return &actorImage{}
