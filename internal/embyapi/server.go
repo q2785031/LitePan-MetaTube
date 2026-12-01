@@ -126,6 +126,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case strings.HasSuffix(userRest, "/Items"):
 			// /Users/{id}/Items —— 影片列表
 			s.handleItems(w, r)
+		case strings.Contains(userRest, "/Items/") && !strings.HasSuffix(userRest, "/Items/Resume") && !strings.HasSuffix(userRest, "/Items/Latest"):
+			// /Users/{id}/Items/{itemId} —— 单影片详情。
+			// 爆米花进详情页时请求此接口（如 ?Fields=ShareLevel），期望根级是带 Name 的影片对象；
+			// 之前落到 default 返回空列表，导致 EmbyItemDetailResponse 解析失败、播放按钮报“连接错误”。
+			s.handleItem(w, "Items/"+userRest[strings.LastIndex(userRest, "/")+1:])
 		case !strings.Contains(userRest, "/"):
 			// /Users/{id} —— 用户详情，爆米花据此判断服务有效
 			s.writeJSON(w, http.StatusOK, s.user())
