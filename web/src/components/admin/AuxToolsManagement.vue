@@ -13,13 +13,16 @@ const StrmScrapePanel = defineAsyncComponent(() => import("@/components/admin/St
 const StrmScrapeSettings = defineAsyncComponent(() => import("@/components/admin/StrmScrapeSettings.vue"));
 const CloudToolsPanel = defineAsyncComponent(() => import("@/components/admin/CloudToolsPanel.vue"));
 const BackupRestorePanel = defineAsyncComponent(() => import("@/components/admin/BackupRestorePanel.vue"));
+const OutProxyPanel = defineAsyncComponent(() => import("@/components/admin/OutProxyPanel.vue"));
 
 const SCRAPE_TAB = "scrape";
 const PROXY_TAB = "proxy";
 const ENHANCED_TAB = "enhanced";
 const BACKUP_TAB = "backup";
+const OUTPROXY_TAB = "outproxy";
 const tabs = [
   { key: SCRAPE_TAB, label: "STRM 刮削" },
+  { key: OUTPROXY_TAB, label: "出站代理" },
   { key: ENHANCED_TAB, label: "增强工具" },
   { key: BACKUP_TAB, label: "备份管理" },
 ];
@@ -45,10 +48,11 @@ function revertDrawerSettings() {
 const { confirmDiscardChanges } = useSettingsPageDirty(settingsPageDirty, revertDrawerSettings);
 
 const route = useRoute();
-const initialTab = String(route.query.tab ?? "") === PROXY_TAB ? ENHANCED_TAB : SCRAPE_TAB;
+const initialTabRaw = String(route.query.tab ?? "");
+const initialTab = initialTabRaw === PROXY_TAB ? ENHANCED_TAB : [SCRAPE_TAB, ENHANCED_TAB, BACKUP_TAB, OUTPROXY_TAB].includes(initialTabRaw) ? initialTabRaw : SCRAPE_TAB;
 const { activeTab, setActiveTab } = useSectionTabRoute(
   initialTab,
-  [SCRAPE_TAB, ENHANCED_TAB, BACKUP_TAB],
+  [SCRAPE_TAB, ENHANCED_TAB, BACKUP_TAB, OUTPROXY_TAB],
   {
     beforeTabChange: async () => {
       if (!settingsDrawerOpen.value) return true;
@@ -77,6 +81,7 @@ watch(
 
 const drawerSaving = computed(() => readPanelSaving(scrapeSettingsRef.value?.saving));
 const isScrapeTab = computed(() => activeTab.value === SCRAPE_TAB);
+const isOutProxyTab = computed(() => activeTab.value === OUTPROXY_TAB);
 const isEnhancedTab = computed(() => activeTab.value === ENHANCED_TAB);
 const isBackupTab = computed(() => activeTab.value === BACKUP_TAB);
 
@@ -136,6 +141,7 @@ async function handleDrawerSave() {
       ref="scrapePanelRef"
       @open-settings="openScrapeSettings"
     />
+    <OutProxyPanel v-if="tabsVisited[OUTPROXY_TAB]" v-show="isOutProxyTab" />
     <CloudToolsPanel
       v-if="tabsVisited[ENHANCED_TAB]"
       v-show="isEnhancedTab"

@@ -243,7 +243,8 @@ func (s *Service) writeMatchedOpts(ctx context.Context, client *tmdb.Client, g w
 	actorSkipped := false
 	// 目标 NFO 不存在或不是标准 NFO（如压制组信息文件）都重写；后者直接覆盖。
 	if nfoWriteNeeded(overwrite, nfo) {
-		if err := writeScrapeNFO(nfo, mediaType, info, actors); err != nil {
+		// NFO 的 title 同时被 litepan 列表和 Emby 类客户端使用：番号片保留「番号.元数据标题」。
+		if err := writeScrapeNFO(nfo, mediaType, nfoInfoForWork(g, info), actors); err != nil {
 			return 0, err
 		}
 	} else if cfg.Actors {

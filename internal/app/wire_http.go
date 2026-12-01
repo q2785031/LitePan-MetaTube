@@ -16,11 +16,12 @@ import (
 	"litepan/internal/coverextract"
 	"litepan/internal/logx"
 	"litepan/internal/notification"
+	"litepan/internal/outproxy"
 	"litepan/internal/settings"
 	"litepan/internal/spacecleanup"
 )
 
-func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core *coreBundle, svc *servicesBundle, onRestart func()) (*http.Server, error) {
+func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core *coreBundle, svc *servicesBundle, onRestart func(), outProxy *outproxy.Manager) (*http.Server, error) {
 	notifySvc := notification.NewService(notification.Options{
 		Repo:     st.store.Notifications,
 		Accounts: st.store.Accounts,
@@ -161,6 +162,7 @@ func wireHTTPServer(cfg config.Config, logs *logx.Manager, st *storeBundle, core
 		BackupRestore:     backupRestoreSvc,
 		SpaceCleanup:      spaceCleanupSvc,
 		CoverExtract:      coverExtractSvc,
+		OutProxy:          outProxy,
 		DataDir:           cfg.DataDir,
 		StrmDir:           cfg.StrmDir,
 		OnSettingsUpdated: cacheSettingsHook(core.cache, st.settings, cfg.DataDir),

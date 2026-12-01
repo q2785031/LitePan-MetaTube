@@ -44,6 +44,9 @@ func StripReleaseSitePrefix(name string) string {
 	for prev != raw {
 		prev = raw
 		raw = strings.TrimSpace(releaseSiteLeadingBracketRe.ReplaceAllString(raw, ""))
+		// 裸域名 + @ 前缀（www.98T.la@ABP-171 → ABP-171）。
+		// 与方括号前缀一起循环剥离，兼容多层叠加的发布站水印。
+		raw = strings.TrimSpace(bareSiteAtPrefixRe.ReplaceAllString(raw, ""))
 	}
 	return raw
 }

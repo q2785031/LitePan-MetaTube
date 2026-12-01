@@ -43,6 +43,7 @@ import (
 	"litepan/internal/mediaorganize"
 	"litepan/internal/notification"
 	"litepan/internal/offlinedownload"
+	"litepan/internal/outproxy"
 	"litepan/internal/playback"
 	"litepan/internal/quarktv"
 	"litepan/internal/settings"
@@ -95,6 +96,7 @@ type Deps struct {
 	BackupRestore     *backuprestore.Service
 	SpaceCleanup      *spacecleanup.Service
 	CoverExtract      *coverextract.Service
+	OutProxy          *outproxy.Manager
 	DataDir           string
 	StrmDir           string
 	OnSettingsUpdated func(map[string]string)
@@ -138,6 +140,7 @@ type Handler struct {
 	backupRestore     *backuprestore.Service
 	spaceCleanup      *spacecleanup.Service
 	coverExtract      *coverextract.Service
+	outProxy          *outproxy.Manager
 	dataDir           string
 	strmDir           string
 	onSettingsUpdated func(map[string]string)
@@ -190,6 +193,7 @@ func NewRouter(d Deps) http.Handler {
 		backupRestore:     d.BackupRestore,
 		spaceCleanup:      d.SpaceCleanup,
 		coverExtract:      d.CoverExtract,
+		outProxy:          d.OutProxy,
 		dataDir:           d.DataDir,
 		strmDir:           d.StrmDir,
 		onSettingsUpdated: d.OnSettingsUpdated,
@@ -442,6 +446,19 @@ func NewRouter(d Deps) http.Handler {
 					r.Post("/rescrape", h.rescrapeStrmScrapeItem)
 					r.Post("/mark-normal", h.markStrmScrapeNormal)
 					r.Get("/poster", h.getStrmScrapePoster)
+				})
+				r.Route("/outproxy", func(r chi.Router) {
+					r.Get("/status", h.getOutProxyStatus)
+					r.Get("/config", h.getOutProxyConfig)
+					r.Put("/config", h.updateOutProxyConfig)
+					r.Get("/nodes", h.listOutProxyNodes)
+					r.Post("/ping", h.pingOutProxyNodes)
+					r.Post("/ping-node", h.pingOutProxyNode)
+					r.Post("/enable", h.setOutProxyEnabled)
+					r.Post("/test", h.testOutProxy)
+					r.Post("/refresh", h.refreshOutProxySubscription)
+					r.Post("/subscription", h.uploadOutProxySubscription)
+					r.Post("/clear-subscription", h.clearOutProxySubscription)
 				})
 				r.Route("/automation", func(r chi.Router) {
 					r.Get("/rules", h.listAutomationRules)

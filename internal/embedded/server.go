@@ -21,9 +21,32 @@ import (
 
 const (
 	// DefaultPort 是内嵌 MetaTube 服务的默认端口，避开外部服务常用的 8080。
-	DefaultPort = 18080
+	DefaultPort   = 18080
 	healthTimeout = 2 * time.Second
 )
+
+// childEnvExtra 是启动 MetaTube 子进程时附加的环境变量。
+// 出站代理模块用它把 HTTP_PROXY 指向内嵌 mihomo，而不污染 litepan 自身进程环境。
+var (
+	childEnvMu    sync.Mutex
+	childEnvExtra []string
+)
+
+// SetChildEnv 设置/替换传给 MetaTube 子进程的额外环境变量。
+func SetChildEnv(kv map[string]string) {
+	childEnvMu.Lock()
+	defer childEnvMu.Unlock()
+	childEnvExtra = nil
+	for k, v := range kv {
+		childEnvExtra = append(childEnvExtra, k+"="+v)
+	}
+}
+
+func childEnv() []string {
+	childEnvMu.Lock()
+	defer childEnvMu.Unlock()
+	return append([]string(nil), childEnvExtra...)
+}
 
 // Server 管理由 LitePan 自动拉起的 metatube-server 子进程。
 type Server struct {
@@ -112,6 +135,9 @@ func Start(ctx context.Context, dataDir string, port int) (*Server, error) {
 	cmd := exec.Command(binPath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	if extra := childEnv(); len(extra) > 0 {
+		cmd.Env = append(os.Environ(), extra...) // 附加出站代理变量，子进程继承其余环境
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("启动 MetaTube 服务失败: %w", err)
 	}

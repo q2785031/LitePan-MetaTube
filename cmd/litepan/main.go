@@ -17,6 +17,7 @@ import (
 	"litepan/internal/config"
 	"litepan/internal/embedded"
 	"litepan/internal/logx"
+	"litepan/internal/outproxy"
 
 	_ "litepan/drivers" //
 )
@@ -64,6 +65,25 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+
+	// 内置出站代理（mihomo）：为刮削/元数据请求提供可后台配置的代理出口。
+	// 启动失败不影响主服务，仅退化为直连。
+	proxyMgr := outproxy.New(cfg.DataDir, logs.Root().With("module", "outproxy"))
+	if err := proxyMgr.Start(context.Background()); err != nil {
+		logs.Root().Warn("内置出站代理启动失败，刮削将走直连", "err", err)
+	} else if proxyMgr.Status().Running {
+		// MetaTube 子进程的境外请求（演员搜索/影片刮削/封面下载）走内嵌代理。
+		// NO_PROXY 保证其访问本机 litepan 与内嵌 DB 时不经代理。
+		embedded.SetChildEnv(map[string]string{
+			"HTTP_PROXY":  outproxy.ProxyURL(),
+			"HTTPS_PROXY": outproxy.ProxyURL(),
+			"http_proxy":  outproxy.ProxyURL(),
+			"https_proxy": outproxy.ProxyURL(),
+			"NO_PROXY":    "127.0.0.1,localhost,::1",
+			"no_proxy":    "127.0.0.1,localhost,::1",
+		})
+	}
+	defer proxyMgr.Stop()
 
 	// 内置 MetaTube 服务：默认自动拉起，用户可用 LITEPAN_METATUBE_EXTERNAL=1 关闭。
 	// 端口可用 LITEPAN_METATUBE_PORT 指定；地址通过环境变量告知刮削模块。
@@ -132,7 +152,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	a, err := app.New(ctx, app.Options{Config: cfg, Logs: logs})
+	a, err := app.New(ctx, app.Options{Config: cfg, Logs: logs, OutProxy: proxyMgr})
 	if err != nil {
 		logs.Root().Error("启动失败", "err", err)
 		os.Exit(1)

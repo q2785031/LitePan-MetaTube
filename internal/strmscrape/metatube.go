@@ -114,6 +114,7 @@ type metaSearchResult struct {
 	Homepage    string   `json:"homepage"`
 	ThumbURL    string   `json:"thumb_url"`
 	CoverURL    string   `json:"cover_url"`
+	PreviewURLs []string `json:"preview_images,omitempty"`
 	Score       float64  `json:"score"`
 	Actors      []string `json:"actors,omitempty"`
 	ReleaseDate any      `json:"release_date"`
@@ -311,6 +312,8 @@ func (s *Service) matchMetaTube(ctx context.Context, title string, year *int) (*
 // metaDetailInfo 把 MetaTube 详情转换为统一刮削信息。providerID 形如 "JavBus/ABP-001"。
 func metaDetailInfo(detail *metaMovieInfo, providerID, fallbackTitle string, year *int, fallbackRelease any) *scrapeInfo {
 	poster := firstNonEmpty(detail.BigCoverURL, detail.CoverURL, detail.BigThumbURL, detail.ThumbURL)
+	// javbus 等境外图床在国内 ECS 常不可达，改用缓存里 DMM 图床的同款封面。
+	poster = reachablePoster(poster, detail.PreviewImages)
 	backdrop := ""
 	for _, image := range detail.PreviewImages {
 		if strings.HasPrefix(strings.TrimSpace(image), "http") {
@@ -318,6 +321,7 @@ func metaDetailInfo(detail *metaMovieInfo, providerID, fallbackTitle string, yea
 			break
 		}
 	}
+	backdrop = reachableBackdrop(backdrop, detail.PreviewImages)
 	if backdrop == "" {
 		backdrop = poster
 	}

@@ -10,6 +10,11 @@ var (
 
 	knownIDTagRe                = regexp.MustCompile(`(?i)[\{\[]\s*(?:tmdb|tmdbid|imdb|imdbid|tvdb|tvdbid|douban|doubanid|bangumi|anidb)\s*[=\-:]\s*[^\}\]]+[\}\]]`)
 	releaseSiteLeadingBracketRe = regexp.MustCompile(`(?is)^\s*[【\[][^】\]]*(?:发布|www\.|https?://|(?:\.com|\.net|\.org|\.cc|\.tv|\.me|\.io)\b|影视之家|高清影视|资源网|论坛|社区|家园|站点|网站)[^】\]]*[】\]]\s*`)
+	// bareSiteAtPrefixRe 匹配「裸域名 + @」形式的发布站点前缀，如 www.98T.la@ / 98T.la@ / www.javdb.com@。
+	// 这些前缀直接贴在番号前（www.98T.la@ABP-171_restored_wm），必须由 StripReleaseSitePrefix
+	// 剥掉，否则番号解析器 javCodeRe（要求番号在开头）失效，整段被当成普通标题。
+	// 约束：域名部分必须含「.」且以 @ 收尾——纯番号（ABP-171）无点无 @，绝不会被误匹配。
+	bareSiteAtPrefixRe = regexp.MustCompile(`(?i)^\s*(?:www\.)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,12}\s*[@＠]\s*`)
 
 	cnQualityTagRe    = regexp.MustCompile(`(?:蓝光原盘|4K原盘|2K原盘|UHD原盘|杜比视界|杜比全景声|杜比音效|内封(?:简[繁日英中]?|繁[简日英]?|日[英简繁]?|中[简繁日英]?|英[简繁日中]?|特效|双语|多语|官方|官)?字幕|外挂(?:简[繁日英中]?|繁[简日英]?|双语)?字幕|特效字幕|内嵌字幕|压制字幕|简繁[中日英]*内封|国语配音|国语原声|国[日英粤台韩]双语?(?:音|配)?|国粤[日英]?双?语?|国英台?双?语?|多音轨|多声道|无损音轨|高码率|压制版|压制组|中英字幕|官方字幕|加长版|导演剪辑版?|未删减版|数码修复版?|特典映像|特典)`)
 	cnShortTagRe      = regexp.MustCompile(`(^|[\s._\-+\[\(【（])(?:蓝光|原盘|双语|中字|国配|台配|港配|官中|压制|高清|超清|无损|HQ)(?:[\s._\-+\]\)】）]|$)`)

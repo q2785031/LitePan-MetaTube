@@ -25,6 +25,7 @@ import (
 	"litepan/internal/logx"
 	"litepan/internal/mediaorganize"
 	"litepan/internal/offlinedownload"
+	"litepan/internal/outproxy"
 	"litepan/internal/playback"
 	"litepan/internal/settings"
 	"litepan/internal/store"
@@ -68,8 +69,9 @@ type App struct {
 
 // Options 是构造 App 所需的外部依赖。
 type Options struct {
-	Config config.Config
-	Logs   *logx.Manager
+	Config   config.Config
+	Logs     *logx.Manager
+	OutProxy *outproxy.Manager
 }
 
 // New 按依赖顺序装配 App：目录 → DB(+迁移) → 仓储 → 驱动管理器 → 文件服务 → HTTP。
@@ -113,7 +115,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	restartCh := make(chan struct{})
 	var restartOnce sync.Once
 	requestRestart := func() { restartOnce.Do(func() { close(restartCh) }) }
-	httpSrv, err := wireHTTPServer(cfg, logs, stBundle, core, svc, requestRestart)
+	httpSrv, err := wireHTTPServer(cfg, logs, stBundle, core, svc, requestRestart, opts.OutProxy)
 	if err != nil {
 		return nil, err
 	}

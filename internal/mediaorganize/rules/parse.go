@@ -337,6 +337,10 @@ func parseJavCode(name string) (string, bool) {
 	return code, true
 }
 
+// JavCode 从番号式文件名/目录名中提取规范化番号（ABP-159、PPPE-062-U 等）。
+// 调用方需要自行剥掉站点前缀等噪点；非番号样式返回 false。
+func JavCode(name string) (string, bool) { return parseJavCode(name) }
+
 func ParseFilenameStrict(name string) ParsedMedia {
 	sanitized := StripKnownIDTags(name)
 	sanitized = StripReleaseSitePrefix(sanitized)

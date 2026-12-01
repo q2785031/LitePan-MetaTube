@@ -43,6 +43,11 @@ func parseTMDBIDQuery(query string) (string, bool) {
 }
 
 func (s *Service) searchMetaTubeCandidates(ctx context.Context, query string) ([]ScrapeSearchHit, error) {
+	// 番号精确输入优先读 MetaTube 本地缓存（详情接口毫秒级、不依赖境外站点）。
+	// 未命中会回退到下面的网络搜索，行为与原来一致。
+	if hits, ok := s.searchMetaTubeCachedByNumber(ctx, query); ok {
+		return hits, nil
+	}
 	results, err := s.metaSearchWithFallback(ctx, query)
 	if err != nil {
 		return nil, err
@@ -58,12 +63,14 @@ func (s *Service) searchMetaTubeCandidates(ctx context.Context, query string) ([
 		if year := metaYear(result.ReleaseDate); year != nil {
 			release = fmt.Sprintf("%04d-01-01", *year)
 		}
+		// 搜索结果的 cover/thumb 可能指向不可达的境外图床，用 DMM 图床兜底。
+		poster := reachablePoster(firstNonEmpty(result.CoverURL, result.ThumbURL), result.PreviewURLs)
 		hits = append(hits, ScrapeSearchHit{
 			ID:          provider + "/" + id,
 			Title:       firstNonEmpty(result.Title, result.Number, query),
 			Overview:    result.Number,
 			ReleaseDate: release,
-			PosterPath:  firstNonEmpty(result.CoverURL, result.ThumbURL),
+			PosterPath:  poster,
 			MediaType:   MediaTypeMovie,
 			Source:      ScrapeSourceMetaTube,
 			Provider:    provider,
