@@ -142,6 +142,112 @@ func TestEmbyItemsAndImages(t *testing.T) {
 	}
 }
 
+// TestEmbyLongNamePoster 覆盖刮削器对超长文件名使用"截断+短哈希"派生名的场景：
+// NFO 未超限时保留原名，海报超限后写成短名，Emby 层必须仍能配对到海报。
+func TestEmbyLongNamePoster(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "小姐姐")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "HMN-221."
+	room := 246 - len(sub) - 1 - len(prefix)
+	if room < 3 {
+		t.Skip("temp dir path too long")
+	}
+	stem := prefix + strings.Repeat("あ", room/3)
+	base := filepath.Join(sub, stem)
+	write := func(name, content string) {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(base+".strm", "https://example.com/play/hmn221.mp4\n")
+	// NFO 后缀短，仍用原名；海报后缀长，刮削器会写成短哈希名。
+	nfoStems := stemCandidates(base, ".nfo")
+	write(nfoStems[len(nfoStems)-1]+".nfo",
+		`<?xml version="1.0"?><movie><title>HMN-221.长名测试</title><actor><name>演员甲</name></actor></movie>`)
+	posterStems := stemCandidates(base, "-poster.jpg")
+	if len(posterStems) != 2 {
+		t.Fatalf("expected short poster stem, got %d candidates", len(posterStems))
+	}
+	write(posterStems[1]+"-poster.jpg", "fake-jpeg")
+
+	cfg := &memConfig{m: map[string]string{configAdminPassword: security.HashPassword("2785031")}}
+	s := New(cfg, sub, nil)
+	rec := request(s, http.MethodGet, "/emby/Users/u/Items", s.token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("items code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var res struct {
+		Items []struct {
+			Id             string
+			Name           string
+			ImageTags      map[string]string
+			PrimaryImageTag string
+			People         []struct{ Name string }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 {
+		t.Fatalf("unexpected items: %+v", res.Items)
+	}
+	it := res.Items[0]
+	if it.ImageTags["Primary"] == "" || it.PrimaryImageTag == "" {
+		t.Fatalf("missing primary image tag: %s", rec.Body.String())
+	}
+	if it.Name != "HMN-221.长名测试" || len(it.People) != 1 {
+		t.Fatalf("NFO not parsed: name=%q people=%+v", it.Name, it.People)
+	}
+	rec = request(s, http.MethodGet, "/emby/Items/"+it.Id+"/Images/Primary", s.token)
+	if rec.Code != http.StatusOK || rec.Body.String() != "fake-jpeg" {
+		t.Fatalf("primary image code=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+// TestEmbyDirectoryPoster 覆盖目录型影片：strm/nfo 在影片子目录里，
+// 海报是同目录的 poster.jpg（刮削器对多文件组的写法）。
+func TestEmbyDirectoryPoster(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "小姐姐")
+	movieDir := filepath.Join(sub, "HMN-221")
+	if err := os.MkdirAll(movieDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string) {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(movieDir, "HMN-221.strm"), "https://example.com/play/hmn221.mp4\n")
+	write(filepath.Join(movieDir, "HMN-221.nfo"),
+		`<?xml version="1.0"?><movie><title>HMN-221.目录型</title><actor><name>演员甲</name></actor></movie>`)
+	write(filepath.Join(movieDir, "poster.jpg"), "dir-jpeg")
+
+	cfg := &memConfig{m: map[string]string{configAdminPassword: security.HashPassword("2785031")}}
+	s := New(cfg, sub, nil)
+	rec := request(s, http.MethodGet, "/emby/Users/u/Items", s.token)
+	var res struct {
+		Items []struct {
+			Id               string
+			PrimaryImageTag  string
+			ImageTags        map[string]string
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].ImageTags["Primary"] == "" {
+		t.Fatalf("directory poster not paired: %s", rec.Body.String())
+	}
+	rec = request(s, http.MethodGet, "/emby/Items/"+res.Items[0].Id+"/Images/Primary", s.token)
+	if rec.Code != http.StatusOK || rec.Body.String() != "dir-jpeg" {
+		t.Fatalf("primary image code=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestStableIDUnique(t *testing.T) {
 	names := []string{
 		"ABP-159.strm", "PPPE-062-restored-wm.strm", "STSK-042.restored.mp4",
