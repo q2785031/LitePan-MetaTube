@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"unicode"
 
 	"litepan/internal/domain"
+	"litepan/internal/outproxy"
 )
 
 // metaClient 是本地 metatube-server 的轻量 HTTP 客户端。
@@ -156,7 +158,20 @@ func (s *Service) newMetaTubeClientFrom(cfg Settings) *metaClient {
 		baseURL:  base,
 		token:    strings.TrimSpace(cfg.MetaTubeToken),
 		provider: strings.TrimSpace(cfg.MetaTubeProvider),
-		http:     &http.Client{Timeout: 120 * time.Second},
+		http: &http.Client{
+			Timeout: 120 * time.Second,
+			// 图片是第三方 CDN 直链，javbus 图床在国内直连会超时。
+			// 出站代理开启时统一走本地 mihomo，关闭时直连。
+			Transport: &http.Transport{
+				Proxy:                 outproxy.ActiveProxyFunc(),
+				DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+				ForceAttemptHTTP2:     true,
+				MaxIdleConns:          20,
+				IdleConnTimeout:       60 * time.Second,
+				TLSHandshakeTimeout:   15 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+			},
+		},
 	}
 }
 

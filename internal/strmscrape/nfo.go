@@ -78,9 +78,9 @@ func workMetaPaths(g workGroup, mediaType string) (nfoPath, posterPath string) {
 	if stemPath == "" {
 		return filepath.Join(g.absDir, "movie.nfo"), filepath.Join(g.absDir, "poster.jpg")
 	}
-	nfoPath = stemPath + ".nfo"
+	nfoPath = derivedPath(stemPath, ".nfo")
 	if g.flatFile != "" {
-		return nfoPath, stemPath + "-poster.jpg"
+		return nfoPath, derivedPath(stemPath, "-poster.jpg")
 	}
 	return nfoPath, filepath.Join(g.absDir, "poster.jpg")
 }
@@ -93,6 +93,20 @@ func primaryStrmStem(g workGroup) string {
 		return ""
 	}
 	return strings.TrimSuffix(g.entries[0].absPath, filepath.Ext(g.entries[0].absPath))
+}
+
+// derivedPath 把 stem 与派生后缀拼接，超长时改用安全短名。
+func derivedPath(stem, suffix string) string {
+	return safeStem(stem, suffix) + suffix
+}
+
+// stemCandidates 返回 stem 的候选写法：完整原名（兼容已存在的旧文件）与超长时的安全短名。
+func stemCandidates(stem string, suffix string) []string {
+	out := []string{stem}
+	if shortened := safeStem(stem, suffix); shortened != stem {
+		out = append(out, shortened)
+	}
+	return out
 }
 
 func workHasNFO(g workGroup, mediaType string) bool {
@@ -126,14 +140,19 @@ func workNFOCandidates(g workGroup, mediaType string) []string {
 	if mediaType == MediaTypeTV && g.flatFile == "" {
 		return []string{filepath.Join(g.absDir, "tvshow.nfo")}
 	}
-	out := make([]string, 0, len(g.entries)+2)
+	out := make([]string, 0, len(g.entries)*2+2)
 	if g.flatFile != "" {
 		stem := strings.TrimSuffix(g.flatFile, filepath.Ext(g.flatFile))
-		return []string{stem + ".nfo"}
+		for _, s := range stemCandidates(stem, ".nfo") {
+			out = append(out, s+".nfo")
+		}
+		return out
 	}
 	for _, e := range g.entries {
 		stem := strings.TrimSuffix(e.absPath, filepath.Ext(e.absPath))
-		out = append(out, stem+".nfo")
+		for _, s := range stemCandidates(stem, ".nfo") {
+			out = append(out, s+".nfo")
+		}
 	}
 	// 兼容上一版误写的 movie.nfo
 	out = append(out, filepath.Join(g.absDir, "movie.nfo"))
@@ -144,7 +163,11 @@ func workPosterCandidates(g workGroup, mediaType string) []string {
 	_ = mediaType
 	if g.flatFile != "" {
 		stem := strings.TrimSuffix(g.flatFile, filepath.Ext(g.flatFile))
-		return []string{stem + "-poster.jpg", stem + ".jpg"}
+		out := []string{}
+		for _, s := range stemCandidates(stem, "-poster.jpg") {
+			out = append(out, s+"-poster.jpg", s+".jpg")
+		}
+		return out
 	}
 	out := []string{
 		filepath.Join(g.absDir, "poster.jpg"),
@@ -153,7 +176,9 @@ func workPosterCandidates(g workGroup, mediaType string) []string {
 	}
 	for _, e := range g.entries {
 		stem := strings.TrimSuffix(e.absPath, filepath.Ext(e.absPath))
-		out = append(out, stem+"-poster.jpg", stem+".jpg")
+		for _, s := range stemCandidates(stem, "-poster.jpg") {
+			out = append(out, s+"-poster.jpg", s+".jpg")
+		}
 	}
 	return out
 }
@@ -170,7 +195,7 @@ func workPosterFile(g workGroup, mediaType string) string {
 
 func workFanartPath(g workGroup) string {
 	if g.flatFile != "" {
-		return primaryStrmStem(g) + "-fanart.jpg"
+		return derivedPath(primaryStrmStem(g), "-fanart.jpg")
 	}
 	return filepath.Join(g.absDir, "fanart.jpg")
 }
@@ -178,7 +203,12 @@ func workFanartPath(g workGroup) string {
 func workHasFanart(g workGroup) bool {
 	if g.flatFile != "" {
 		stem := primaryStrmStem(g)
-		return fileExists(stem+"-fanart.jpg") || fileExists(stem+"-fanart.png")
+		for _, s := range stemCandidates(stem, "-fanart.jpg") {
+			if fileExists(s+"-fanart.jpg") || fileExists(s+"-fanart.png") {
+				return true
+			}
+		}
+		return false
 	}
 	for _, name := range []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png", "background.jpg", "background.png"} {
 		if fileExists(filepath.Join(g.absDir, name)) {
@@ -190,14 +220,20 @@ func workHasFanart(g workGroup) bool {
 
 func workClearLogoPath(g workGroup) string {
 	if g.flatFile != "" {
-		return primaryStrmStem(g) + "-clearlogo.png"
+		return derivedPath(primaryStrmStem(g), "-clearlogo.png")
 	}
 	return filepath.Join(g.absDir, "clearlogo.png")
 }
 
 func workHasClearLogo(g workGroup) bool {
 	if g.flatFile != "" {
-		return fileExists(primaryStrmStem(g) + "-clearlogo.png")
+		stem := primaryStrmStem(g)
+		for _, s := range stemCandidates(stem, "-clearlogo.png") {
+			if fileExists(s + "-clearlogo.png") {
+				return true
+			}
+		}
+		return false
 	}
 	return fileExists(filepath.Join(g.absDir, "clearlogo.png"))
 }

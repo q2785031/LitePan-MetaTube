@@ -55,7 +55,7 @@ type manualCompleteState struct {
 func workMarkerPath(g workGroup, name string) string {
 	if g.flatFile != "" {
 		stem := strings.TrimSuffix(g.flatFile, filepath.Ext(g.flatFile))
-		return stem + name
+		return safeStem(stem, name) + name
 	}
 	return filepath.Join(g.absDir, name)
 }
@@ -181,14 +181,19 @@ func clearFlatScrapedMetadata(g workGroup) error {
 	if err != nil {
 		return err
 	}
+	// 同时匹配完整原名与超长时的安全短名。
+	stems := stemCandidates(stem, ".nfo")
 	for _, d := range entries {
 		if d.IsDir() {
 			continue
 		}
 		name := d.Name()
-		if name == stem+".nfo" || (strings.HasPrefix(name, stem+"-") && isScrapedMetadataFile(name)) {
-			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
-				return err
+		for _, s := range stems {
+			if name == s+".nfo" || (strings.HasPrefix(name, s+"-") && isScrapedMetadataFile(name)) {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				break
 			}
 		}
 	}

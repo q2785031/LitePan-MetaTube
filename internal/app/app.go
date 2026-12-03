@@ -110,6 +110,19 @@ func New(ctx context.Context, opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// 刮削图片下载等进程内出站请求与 MetaTube 子进程共用同一出口开关。
+	if opts.OutProxy != nil {
+		proxyMgr := opts.OutProxy
+		outproxy.SetActiveResolver(func() string {
+			st := proxyMgr.Status()
+			if st.Enabled && st.Running {
+				return st.ProxyURL
+			}
+			return ""
+		})
+	}
+
 	svc := wireServices(cfg, logs, stBundle, core)
 
 	restartCh := make(chan struct{})
